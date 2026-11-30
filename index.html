@@ -2285,11 +2285,12 @@ function umdPanel(){ watchRoster(); const st=S.edit.umd||(S.edit.umd={text:''});
       plan?h('div',{class:'stack',style:'gap:8px'},
         h('div',{class:'row small'},h('span',{class:'chip ok'},`${plan.add.length} new jobs`),h('span',{class:'chip grey'},`${plan.same.length} unchanged`),h('span',{class:'chip bad'},`${plan.drop.length} leaving`)),
         list('New on the roster',plan.add,x=>[h('b',null,prettyName(x.name)),' · ',postLabel(x.post)]),
-        list('Leaving the roster (whoever claimed it loses access)',plan.drop,x=>[h('b',null,x.name),' · ',postLabel(x.post),x.claimedBy?' · claimed by '+x.claimedBy:' · not claimed']),
+        list('Not in what you pasted: removed only if you click Replace (whoever claimed it loses access)',plan.drop,x=>[h('b',null,x.name),' · ',postLabel(x.post),x.claimedBy?' · claimed by '+x.claimedBy:' · not claimed']),
         list('No name in the row',plan.noName,x=>`${x.unit} ${x.pos}`,'bad'),
         list('On the UMD with no site access (position not used here)',plan.noAccess,x=>`${x.unit||'?'} · ${x.pos||'?'} · ${x.name}`),
         h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.umd=null; render(); }},'Clear'),
-          confirmBtn(`Apply the UMD (${plan.add.length+plan.drop.length} changes)`,async()=>{ let n=0;
+          plan.add.length?h('button',{class:'btn',onclick:async()=>{ let n=0; try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; } S.edit.umd=null; toast(`Added ${plural(n,'spot')} · no one removed`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } }},`Add only (${plan.add.length} new, remove no one)`):null,
+          confirmBtn(`Replace the roster (${plan.add.length+plan.drop.length} changes)`,async()=>{ let n=0;
             try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; }
               const mem=new Map(allMembers().map(m=>[m.email,m]));
               for(const x of plan.drop){ if(x.claimedBy){ const m=mem.get(x.claimedBy); if(m&&m.role!=='admin'&&m.email!==S.email) await removeMember(m.email); else if(m) await saveMember(m.email,m.name,(m.posts||[]).filter(p=>p!==x.post),m.role); } await rosterDel(x.id); n++; }
