@@ -377,7 +377,7 @@ function personFor(post){ return S.dir.people.filter(p=>(p.posts||[]).includes(p
    to taskers), files + fileparts (attachments, split into pieces because the free plan has no file storage),
    config (site settings, forms library), directory (who holds which job), members (access list, admin only), requests. */
 /* ---- shape guard: repair a loaded record to the shape the tabs expect, so one bad record can't break a tab ---- */
-const SHAPE_STR=['title','details','due','date','end','status','note','loc','doc','fromPost','fromName','task','week','lead','leadName','link','who','when','from','to','name','text','event','handled','created','fund','kind','by'];
+const SHAPE_STR=['title','details','due','date','end','status','note','loc','doc','fromPost','fromName','task','week','lead','leadName','pocName','pocPost','batch','link','who','when','from','to','name','text','event','handled','created','fund','kind','by'];
 const SHAPE_ARR=['lines','files','people','list','items','booked','objectives','timeline','stw','units','divs','posts'];
 const SHAPE_OBJ=['levels','q','indorser'];
 function fixShape(o){ if(!o||typeof o!=='object'||Array.isArray(o)) return {};
@@ -488,7 +488,7 @@ function startData(){
   listenColl('acks',itemScopes(),S.acks,d=>canSeeItem(d));
   if(S.demo){ DB.listeners.push(DEMO.listen('config',()=>{ S.cfg=DEMO.cfg.site; S.forms=DEMO.cfg.forms; S.dir=DEMO.cfg.directory; S.refs=DEMO.cfg.refs; S.misc=DEMO.cfg.misc; S.inventory=DEMO.cfg.inventory; S.a3plan=DEMO.cfg.a3plan; S.divinfo={}; for(const k in DEMO.cfg) if(k.startsWith('div_')&&DEMO.cfg[k]) S.divinfo[k.slice(4)]=DEMO.cfg[k]; schedule(); })); return; }
   S.divinfo=S.divinfo||{}; need('site');
-  DB.listeners.push(FB.fs.doc('directory/all').onSnapshot(s=>{ let d={}; try{ d=s.exists?JSON.parse(s.data().j||'{}'):{}; }catch(e){} d=fixShape(d); S.dir={people:(d.people||[]).filter(p=>typeof p.email==='string').map(p=>({...p,name:typeof p.name==='string'&&p.name?p.name:p.email,posts:Array.isArray(p.posts)?p.posts:[]}))}; schedule(); },e=>console.warn('dir',e.code)));
+  DB.listeners.push(FB.fs.doc('directory/all').onSnapshot(s=>{ let d={}; try{ d=s.exists?JSON.parse(s.data().j||'{}'):{}; }catch(e){} d=fixShape(d); S.dir={people:(d.people||[]).filter(p=>typeof p.email==='string').map(p=>({...p,name:typeof p.name==='string'&&p.name?p.name:p.email,posts:Array.isArray(p.posts)?p.posts:[]})),staff:(Array.isArray(d.staff)?d.staff:[]).filter(x=>x&&typeof x.name==='string'&&typeof x.post==='string')}; schedule(); },e=>console.warn('dir',e.code)));
   setTimeout(()=>{ S.ready=true; schedule(); },1500);
 }
 function schedule(){ if(schedule.t) return; schedule.t=requestAnimationFrame(()=>{ schedule.t=0; const a=document.activeElement;
@@ -585,6 +585,25 @@ const isTaskOverseer=t=>t.own===S.uid||(t.sq===GROUP?groupTargets().includes(t.d
 function taskerDoneForMe(t){ if(t.closed) return true; const mine=myAckUnits(t);
   if(mine.length&&!isTaskOverseer(t)) return mine.every(u=>isDoneSt(ackStatus(t,u)));
   return targetUnits(t).every(u=>isDoneSt(ackStatus(t,u))); }
+// one tasker sent to several positions at once is several copies; the board shows it once
+const batchKey=t=>t.batch||[t.title,t.fromName,t.due,String(t.created||'').slice(0,16)].join('|');
+const batchOf=t=>taskers().filter(x=>x.own===t.own&&batchKey(x)===batchKey(t));
+// My Board: what you have to do, plus what you sent. Everything else you oversee is on the Taskers tab.
+function myBoardTaskers(){ if(!S.signedIn) return []; const seen=new Set(), out=[];
+  for(const t of taskers().filter(t=>t.own===S.uid||ackRowsFor(t).length).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9'))){
+    if(t.own===S.uid){ const k=batchKey(t); if(seen.has(k)) continue; seen.add(k); const cps=batchOf(t); if(cps.every(taskerDoneForMe)) continue; out.push({...t,_copies:cps}); }
+    else if(!taskerDoneForMe(t)) out.push({...t,_copies:[t]}); }
+  return out; }
+function batchCard(cps){ cps=cps.map(c=>S.items.get(c.id)||c); const t=cps[0]; if(cps.length===1) return taskerCard(t);
+  const open=cps.filter(c=>!c.closed);
+  return h('div',{class:'stack'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},t.title),dueChip(t.due,!open.length)),
+    h('div',{class:'small muted'},`Sent to ${plural(cps.length,'position')} · ${t.sq==='ALL'?'All squadrons':t.sq===GROUP?'Group staff':unitLabel(t.sq)}${t.pocName?' · POC: '+t.pocName:''}`),
+    t.details?h('div',{class:'preline small'},t.details):null,
+    h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Sent to','Progress',''].map(x=>h('th',null,x)))),h('tbody',null,cps.map(c=>{ const u=targetUnits(c).filter(x=>x!==GROUP); const d=u.filter(x=>isDoneSt(ackStatus(c,x))).length;
+      return h('tr',{class:'click',onclick:()=>openDialog(()=>taskerCard(S.items.get(c.id)||c))},h('td',null,h('b',null,c.sq===GROUP?groupLabel(c.div):audLabel(c.div))),h('td',{class:'small'},c.sq===GROUP?ST_LABEL[ackStatus(c,GROUP)]||'Not started':`${d}/${u.length} submitted`),h('td',null,c.closed?h('span',{class:'chip grey'},'Complete'):h('span',{class:'small muted'},'Open'))); })))),
+    h('div',{class:'small muted'},'Click a row to see each squadron’s submission and accept or return it.'),
+    h('div',{class:'row'},h('span',{class:'spacer'}),open.length?h('button',{class:'btn ok',onclick:async()=>{ for(const c of open) await putRec('items',{...c,closed:true}); closeDialog(); toast('Marked complete'); }},`Mark complete (all ${cps.length})`):
+      h('button',{class:'btn',onclick:async()=>{ for(const c of cps) await putRec('items',{...c,closed:false}); toast('Reopened'); }},'Reopen'))); }
 function myOpenTaskers(){ if(!S.signedIn) return []; return taskers().filter(t=>!taskerDoneForMe(t)&&(myAckUnits(t).length||isTaskOverseer(t))); }
 const ackRowsFor=t=>isTaskOverseer(t)&&t.sq==='ALL'?[]:myAckUnits(t);
 async function setAck(t,u,status,note){ const id=t.id+'__'+u; const old=S.acks.get(id)||{};
@@ -593,7 +612,7 @@ async function setAck(t,u,status,note){ const id=t.id+'__'+u; const old=S.acks.g
 /* ================= MY BOARD (home) ================= */
 function homeOverview(){
   const m=ME(); const t=today();
-  const open=myOpenTaskers().sort((a,b)=>(a.due||'9').localeCompare(b.due||'9'));
+  const open=myBoardTaskers();
   const dueWeek=open.filter(x=>x.due&&daysTo(x.due)<=7);
   const wait=reviewQueue(), back=returnedToMe();
   const evs=[...S.cal.values()].filter(e=>(e.end||e.start)>=t&&daysTo(e.start)<=21).sort((a,b)=>a.start.localeCompare(b.start));
@@ -612,7 +631,9 @@ function homeOverview(){
       kpi(evs.length,'Events next 3 weeks',()=>go('cal'))),
     h('div',{class:'grid2'},
       h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},'Your taskers'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>goTaskers()},'All taskers')),
-        open.length?h('ul',{class:'list'},open.slice(0,8).map(x=>h('li',null,h('div',{class:'grow'},h('b',null,x.title),h('div',{class:'small muted'},`${x.fromPost?postLabel(x.fromPost):x.fromName||''} → ${unitLabel(x.sq)} · ${divLabel(x.div)}`)),dueChip(x.due)))):h('p',{class:'muted'},'Nothing open. Nice.')),
+        open.length?h('ul',{class:'list'},open.slice(0,8).map(x=>{ const n=x._copies.length, mine=x.own===S.uid;
+          const to=x.sq===GROUP?(n>1?plural(n,'Group job'):groupLabel(x.div)):`${x.sq==='ALL'?'All squadrons':unitLabel(x.sq)} · ${n>1?plural(n,'position'):divLabel(x.div)}`;
+          return h('li',{class:'click',style:'cursor:pointer',onclick:()=>openDialog(()=>batchCard(x._copies))},h('div',{class:'grow'},h('b',null,x.title),h('div',{class:'small muted'},mine?`You sent → ${to}${x.pocName?' · POC '+x.pocName:''}`:`${x.fromPost?postLabel(x.fromPost):x.fromName||''} → ${to}`)),dueChip(x.due)); })):h('p',{class:'muted'},'Nothing open. Nice.')),
       h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},back.length&&!wait.length?'Returned to you':'Submissions to review'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>goFiles()},'Files')),
         (wait.length||back.length)?h('ul',{class:'list'},[...back,...wait].slice(0,10).map(a=>{ const t=S.items.get(a.tid)||{}; return h('li',null,stChip(a.status),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(a.tid)))},t.title||'Tasker'),h('div',{class:'small muted'},`${a.sq} · ${divLabel(a.div)} · ${plural(filesOf(a).length,'file')}${a.status==='Returned'&&a.reviewNote?' · '+a.reviewNote:''}`))); })):h('p',{class:'muted'},'Nothing waiting on you.'))),
     ME().posts.includes(GROUP+':EX')?allSubmissionsPanel():null,
@@ -650,8 +671,8 @@ function taskerCard(t){
   const vis=units.filter(u=>canSeeItem({sq:u,div:t.div,up:t.sq==='ALL'||!!t.up})); const doneCount=vis.filter(u=>isDoneSt(ackStatus(t,u))).length;
   const mine=ackRowsFor(t);
   return h('div',{class:'card '+(done?'done':n!=null&&n<0?'late':n!=null&&n<=3?'soon':'')},
-    h('div',{class:'row'},h('div',{class:'tt',style:'flex:1'},t.title),t.closed?h('span',{class:'chip grey'},'Closed'):null,dueChip(t.due,done)),
-    h('div',{class:'meta'},h('span',null,'From ',h('b',null,t.fromPost?postLabel(t.fromPost):'—'),t.fromName?` (${t.fromName})`:''),h('span',null,'To ',h('b',null,t.sq===GROUP?groupLabel(t.div):unitLabel(t.sq)),t.sq===GROUP?'':' · '+audLabel(t.div)),t.leadName?h('span',null,'Lead: ',h('b',null,t.leadName)):null,vis.length>1?h('span',null,`${doneCount}/${vis.length} submitted`):null),
+    h('div',{class:'row'},h('div',{class:'tt',style:'flex:1'},t.title),t.closed?h('span',{class:'chip grey'},'Complete'):null,dueChip(t.due,done)),
+    h('div',{class:'meta'},h('span',null,'From ',h('b',null,t.fromPost?postLabel(t.fromPost):'—'),t.fromName?` (${t.fromName})`:''),h('span',null,'To ',h('b',null,t.sq===GROUP?groupLabel(t.div):unitLabel(t.sq)),t.sq===GROUP?'':' · '+audLabel(t.div)),t.pocName?h('span',null,'POC: ',h('b',null,t.pocName)):t.leadName?h('span',null,'Lead: ',h('b',null,t.leadName)):null,vis.length>1?h('span',null,`${doneCount}/${vis.length} submitted`):null),
     t.details?h('div',{class:'preline small'},t.details):null,
     (t.link||t.file)?h('div',{class:'row'},linkChip(t.link),fileChip(t.file)):null,
     groupView&&vis.length>1?h('div',{class:'sqgrid'},vis.map(u=>{ const a=ackOf(t,u)||{}; return h('div',{class:'sq '+(a.status||''),title:a.note||''},u,h('small',null,ST_LABEL[a.status||''])); })):null,
@@ -659,7 +680,7 @@ function taskerCard(t){
     mine.length?h('div',{class:'stack',style:'gap:6px'},mine.map(u=>ackRow(t,u))):null,
     h('div',{class:'row'},linkRow('task',t),h('span',{class:'spacer'}),...(canManageTask(t)?[
       h('button',{class:'btn sm',onclick:()=>openDialog(()=>taskerForm(t))},'Edit'),
-      h('button',{class:'btn sm',onclick:()=>putRec('items',{...t,closed:!t.closed})},t.closed?'Reopen':'Close'),
+      h('button',{class:'btn sm '+(t.closed?'':'ok'),onclick:()=>putRec('items',{...t,closed:!t.closed}).then(()=>toast(t.closed?'Reopened':'Marked complete'))},t.closed?'Reopen':'Mark complete'),
       confirmBtn('Delete',async()=>{ await delRec('items',t.id); for(const u of units){ if(ackOf(t,u)) await delRec('acks',t.id+'__'+u).catch(()=>{}); } closeDialog(); toast('Deleted'); })]:[])));
 }
 function reviewAck(t,a,status,note){ return putRec('acks',{...a,status,reviewNote:note||'',reviewer:myName(),reviewedAt:new Date().toISOString()}).then(()=>toast(status==='Accepted'?`Accepted ${a.sq}`:`Returned to ${a.sq}`)); }
@@ -705,6 +726,7 @@ function taskerForm(old,preset){
   return h('div',{class:'stack'},h('h3',null,old?'Edit tasker':'New tasker'),
     h('div',{class:'fgrid'},
       fld(st,'title','Tasker',{wide:true,ph:'Submit Spring training plans'}),
+      h('label',{class:'f'},'POC (questions go to)',h('select',{onchange:e=>{ const o=pocOptions().find(x=>x.key===e.target.value); st.pocName=o?o.name:''; st.pocPost=o?o.post:''; }},[h('option',{value:''},'No POC'),...pocOptions().map(o=>h('option',{value:o.key,selected:st.pocPost===o.post&&normName(st.pocName)===normName(o.name)},`${o.name} · ${postLabel(o.post)}`))])),
       fld(st,'sq','Send to',{type:'select',options:units.map(u=>[u,u==='ALL'?'All squadrons (CS11–CS20)':u===GROUP?'Group 2 staff':unitLabel(u)])}),
       fld(st,'div','Division',{type:'select',options:divs,hint:'Only people in this division (plus command staff) see it.'}),
       fld(st,'due','Suspense',{type:'date'}),
@@ -1314,18 +1336,23 @@ async function removeMember(email){ const m=allMembers().find(x=>x.email===email
 function syncDirectory(){ clearTimeout(syncDirectory.t); syncDirectory.t=setTimeout(()=>{ if(S.demo||!S.isAdmin) return;
   const want=JSON.stringify(ADM.members.map(m=>({name:m.name||m.email,email:m.email,posts:m.posts||[]})).sort((a,b)=>a.name.localeCompare(b.name)));
   const have=JSON.stringify((S.dir.people||[]).map(p=>({name:p.name,email:p.email,posts:p.posts||[]})));
-  if(want!==have) FB.fs.doc('directory/all').set({j:JSON.stringify({people:JSON.parse(want)}),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()}).catch(e=>console.warn('dir',e)); },2000); }
+  // Group staff from the roster (name + job only), so POC pickers list them before they sign in
+  const staff=JSON.stringify(rosterAll().filter(r=>String(r.post||'').startsWith(GROUP+':')).map(r=>({name:r.name,post:r.post})).sort((a,b)=>String(a.post).localeCompare(String(b.post))||String(a.name).localeCompare(String(b.name))));
+  const haveStaff=JSON.stringify(S.dir.staff||[]);
+  if(!watchRoster.loaded&&!rosterAll().length&&want===have) return;
+  if(want!==have||(watchRoster.loaded&&staff!==haveStaff)) FB.fs.doc('directory/all').set({j:JSON.stringify({people:JSON.parse(want),staff:watchRoster.loaded?JSON.parse(staff):(S.dir.staff||[])}),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()}).catch(e=>console.warn('dir',e)); },2000); }
 // the Directory tab reads one small public record built from the access list
 async function rebuildDirectory(changed,rec){ const list=allMembers().filter(m=>m.email!==changed).map(m=>({name:m.name||m.email,email:m.email,posts:m.posts||[]}));
   if(rec) list.push({name:rec.name||changed,email:changed,posts:rec.posts}); list.sort((a,b)=>a.name.localeCompare(b.name));
-  if(S.demo){ DEMO.cfg.directory={people:list}; DEMO.fire('config'); if(changed===S.email) DEMO.become(S.email); return; }
-  await FB.fs.doc('directory/all').set({j:JSON.stringify({people:list}),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()}); }
+  if(S.demo){ DEMO.cfg.directory={people:list,staff:DEMO.cfg.directory.staff||[]}; DEMO.fire('config'); if(changed===S.email) DEMO.become(S.email); return; }
+  await FB.fs.doc('directory/all').set({j:JSON.stringify({people:list,staff:S.dir.staff||[]}),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()}); }
 // "CS20 A4/6", "G2 CC", "Group First Sergeant", "CS15:FS" → post codes
 function parsePost(text){ const t=String(text||'').trim(); const m=t.match(/^(G2|Group|CS\s?-?\d{1,2})[\s:]+(.+)$/i); if(!m) return null;
   let u=m[1].toUpperCase().replace(/[\s-]/g,''); if(u==='GROUP') u=GROUP; if(/^CS\d$/.test(u)) u='CS0'+u.slice(2);
-  const r=norm(m[2]).replace(/^((cadet|squadron|sq|group|grp|unit)\s+)+/,'').replace(/\s*\(.*\)$/,'').replace(/division chief|div chief|director|chief$/,'').replace(/^(deputy|vice) commander$/,'deputy').trim();
+  const r=norm(m[2]).replace(/\s+(c[1-4]c|c\/\s?[a-z].*)$/,'').replace(/\s+(c[1-4]c|c\/\s?[a-z].*)$/,'').replace(/^((cadet|squadron|sq|group|grp|unit)\s+)+/,'').replace(/\s*\(.*\)$/,'').replace(/division chief|div chief|director|chief$/,'').replace(/^(deputy|vice) commander$/,'deputy').trim();
   const cmd=CMD.find(([c,l])=>norm(c)===r||norm(l)===r)||(/^(commander|cc)$/.test(r)?CMD[0]:/^(deputy|cd|cv|vice)/.test(r)?CMD[1]:/^(exec|ex|executive)/.test(r)?CMD[4]:/^(supt|staff supt|staff superintendent|superintendent)$/.test(r)?CMD[5]:/^(cos|chief of staff)$/.test(r)?CMD[2]:/^(sel|senior enlisted)/.test(r)?CMD[3]:null);
   if(cmd) return u+':'+cmd[0]; if(/^(fs|first s(er)?g(eant|t)?|shirt)$/.test(r)) return u+':FS';
+  if(/^a\s?4\s?(\/|&|and)?\s?a?\s?6$|^a4$|^a6$|^logistics/.test(r)&&DIVS().some(d=>d[0]==='A46')) return u+':A46';
   if(/^(mae|a3 mae|a3 training|training)$/.test(r)&&DIVS().some(d=>d[0]==='A3')) return u+':A3';
   const dv=DIVS().find(([c,l])=>norm(c)===r||norm(l)===r||norm(l).replace(/\//g,'')===r.replace(/\//g,'')||norm(c)===r.replace(/\//g,'')); return dv?u+':'+dv[0]:null; }
 async function bulkAdd(text){ const rows=new Map(); const bad=[];
@@ -2222,7 +2249,7 @@ const slotId=(post,name)=>post&&normName(name)?`${post}__${normName(name)}`:'';
 const prettyName=n=>String(n||'').replace(/\s+/g,' ').trim().replace(/^(C[1-4]C|Cadet|Cdt)\s+/i,'');
 const ADM_R={roster:[]};
 function watchRoster(){ if(S.demo||watchRoster.on||!S.isAdmin) return; watchRoster.on=true;
-  DB.listeners.push(FB.fs.collection('roster').onSnapshot(q=>{ ADM_R.roster=q.docs.map(d=>({id:d.id,...d.data()})); schedule(); },e=>console.warn(e))); }
+  DB.listeners.push(FB.fs.collection('roster').onSnapshot(q=>{ ADM_R.roster=q.docs.map(d=>({id:d.id,...d.data()})); watchRoster.loaded=true; if(typeof syncDirectory==='function') syncDirectory(); schedule(); },e=>console.warn(e))); }
 const rosterAll=()=>S.demo?(DEMO.roster||[]):ADM_R.roster;
 function rosterRec(slot,name,post){ return {name:prettyName(name),post,...derive([post]),claimedBy:'',claimedAt:''}; }
 async function rosterPut(rec){ if(S.demo){ DEMO.roster=(DEMO.roster||[]).filter(x=>x.id!==rec.id).concat([rec]); return; } const {id,...d}=rec; await FB.fs.doc('roster/'+id).set(d); }
@@ -2283,18 +2310,18 @@ function umdPanel(){ watchRoster(); const st=S.edit.umd||(S.edit.umd={text:''});
       h('textarea',{rows:6,placeholder:'Group Commander\tC1C\tC/Col\tSophie Kent\t12\t…\nCS20 A4/6 Division Chief\tC2C\tC/Capt\tFirst Last\t20\t…',value:st.text,oninput:e=>{ st.text=e.target.value; },onchange:()=>render()}),
       parsed&&parsed.err?h('div',{class:'banner bad small'},parsed.err):null,
       plan?h('div',{class:'stack',style:'gap:8px'},
-        h('div',{class:'row small'},h('span',{class:'chip ok'},`${plan.add.length} new jobs`),h('span',{class:'chip grey'},`${plan.same.length} unchanged`),h('span',{class:'chip bad'},`${plan.drop.length} leaving`)),
+        h('div',{class:'row small'},h('span',{class:'chip ok'},`${plan.add.length} new jobs`),h('span',{class:'chip grey'},`${plan.same.length} unchanged`),h('span',{class:'chip grey'},`${plan.drop.length} already on the roster (kept)`)),
         list('New on the roster',plan.add,x=>[h('b',null,prettyName(x.name)),' · ',postLabel(x.post)]),
-        list('Not in what you pasted: removed only if you click Replace (whoever claimed it loses access)',plan.drop,x=>[h('b',null,x.name),' · ',postLabel(x.post),x.claimedBy?' · claimed by '+x.claimedBy:' · not claimed']),
+        list('Already on the roster, not in this paste: Add keeps them; only Replace removes them',plan.drop,x=>[h('b',null,x.name),' · ',postLabel(x.post),x.claimedBy?' · claimed by '+x.claimedBy:' · not claimed']),
         list('No name in the row',plan.noName,x=>`${x.unit} ${x.pos}`,'bad'),
         list('On the UMD with no site access (position not used here)',plan.noAccess,x=>`${x.unit||'?'} · ${x.pos||'?'} · ${x.name}`),
         h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.umd=null; render(); }},'Clear'),
-          plan.add.length?h('button',{class:'btn',onclick:async()=>{ let n=0; try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; } S.edit.umd=null; toast(`Added ${plural(n,'spot')} · no one removed`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } }},`Add only (${plan.add.length} new, remove no one)`):null,
-          confirmBtn(`Replace the roster (${plan.add.length+plan.drop.length} changes)`,async()=>{ let n=0;
+          plan.add.length?h('button',{class:'btn pri',onclick:async()=>{ let n=0; try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; } S.edit.umd=null; toast(`Added ${plural(n,'spot')} · no one removed`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } }},`Add these ${plan.add.length} (remove no one)`):null,
+          confirmBtn(plan.drop.length?`Replace the whole roster (removes ${plan.drop.length})`:`Replace the roster`,async()=>{ let n=0;
             try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; }
               const mem=new Map(allMembers().map(m=>[m.email,m]));
               for(const x of plan.drop){ if(x.claimedBy){ const m=mem.get(x.claimedBy); if(m&&m.role!=='admin'&&m.email!==S.email) await removeMember(m.email); else if(m) await saveMember(m.email,m.name,(m.posts||[]).filter(p=>p!==x.post),m.role); } await rosterDel(x.id); n++; }
-              S.edit.umd=null; toast(`UMD applied · ${plural(n,'change')}`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } },'btn pri'))):null),
+              S.edit.umd=null; toast(`UMD applied · ${plural(n,'change')}`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } },'btn danger'))):null),
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`Roster (${R.length})`),h('span',{class:'small muted'},`${claimed.length} claimed · ${R.length-claimed.length} waiting`)),
       R.length?h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Name','Job','Signed in as',''].map(x=>h('th',null,x)))),
         h('tbody',null,R.slice().sort((a,b)=>String(a.post).localeCompare(String(b.post))||String(a.name).localeCompare(String(b.name))).map(x=>h('tr',null,h('td',null,x.name),h('td',{class:'small'},postLabel(x.post)),
@@ -2371,10 +2398,10 @@ VIEWS.tasks=function(){ if(!taskersTabVisible()) return emptyState('For Group co
   const row=t=>{ const p=taskProgress(t); const pct=p.units.length?Math.round(100*p.done/p.units.length):0;
     return h('tr',{class:'click',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},
       h('td',null,h('b',null,t.title),h('div',{class:'small muted'},`${t.fromPost?postLabel(t.fromPost):''}${t.fromName?' ('+t.fromName+')':''}`)),
-      h('td',{class:'small'},t.sq===GROUP?groupLabel(t.div):t.sq==='ALL'?'All squadrons':unitLabel(t.sq),t.leadName?h('div',{class:'muted'},'Lead: '+t.leadName):null),
+      h('td',{class:'small'},t.sq===GROUP?groupLabel(t.div):t.sq==='ALL'?'All squadrons':unitLabel(t.sq),t.pocName?h('div',{class:'muted'},'POC: '+t.pocName):t.leadName?h('div',{class:'muted'},'Lead: '+t.leadName):null),
       h('td',null,dueChip(t.due,isComplete(t))),
       h('td',{style:'min-width:150px'},t.sq===GROUP?h('span',{class:'small'},stChip(gStatus(t)),' ',ST_LABEL[gStatus(t)]):h('div',null,h('div',{style:'height:6px;background:var(--line);border-radius:4px;overflow:hidden'},h('i',{style:`display:block;height:100%;width:${pct}%;background:${pct===100?'#17975F':'#1497A3'}`})),h('div',{class:'small muted'},`${p.done}/${p.units.length} submitted`))),
-      h('td',null,needsReview(t)?h('span',{class:'chip sky'},t.sq===GROUP?'To review':`${p.review} to review`):t.closed?h('span',{class:'chip grey'},'Closed'):null)); };
+      h('td',null,needsReview(t)?h('span',{class:'chip sky'},t.sq===GROUP?'To review':`${p.review} to review`):t.closed?h('span',{class:'chip grey'},'Complete'):null)); };
   const groups=secs.filter(a=>pick==='any'||a===pick).map(a=>[a,list.filter(t=>secOf(t)===a)]).filter(([a,l])=>l.length);
   const canPostTo=k=>k==='GROUP'?gts.length>0:true;
   return h('div',{class:'stack'},
@@ -2383,18 +2410,24 @@ VIEWS.tasks=function(){ if(!taskersTabVisible()) return emptyState('For Group co
     h('div',{class:'row'},fSeg,h('span',{class:'spacer'}),secs.length>1?h('div',{class:'divtabs',style:'margin:0'},[['any','Everyone'],...secs.map(a=>[a,secLabel(a)])].map(([k,l])=>h('button',{type:'button','aria-selected':String(pick===k),style:`--dc:${k==='any'||k==='GROUP'?'#0E6E78':audColor(k)}`,onclick:()=>{ S.sub.tka=k; ls('sub',S.sub); render(); }},l))):null),
     groups.length?groups.map(([a,l])=>h('div',{class:'panel',style:`border-left:5px solid ${a==='GROUP'?'#0E6E78':audColor(a)}`},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},secLabel(a)),h('span',{class:'small muted'},plural(l.length,'tasker')),canPostTo(a)?h('button',{class:'btn sm',onclick:()=>{ S.edit.mtk=a==='GROUP'?{mode:'group'}:{mode:'sq',aud:[a]}; openDialog(multiTaskForm); }},'+ Post to '+secLabel(a)):null),
       h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Tasker','Sent to','Suspense','Progress',''].map(x=>h('th',null,x)))),h('tbody',null,l.map(row)))))):emptyState(f==='open'?'No active taskers. Post one with + New tasker.':'Nothing here.')); };
+// Group command staff and division chiefs, from the roster (even before they sign in) and from who has signed in; one line per person per job
+function pocOptions(){ const seen=new Set(), out=[];
+  const add=(name,post)=>{ if(!name||!String(post).startsWith(GROUP+':')) return; const k=post+'|'+normName(name); if(seen.has(k)) return; seen.add(k); out.push({key:k,name:prettyName(name),post}); };
+  (S.dir.staff||[]).forEach(x=>add(x.name,x.post));
+  (S.dir.people||[]).forEach(p=>(p.posts||[]).forEach(po=>add(p.name,po)));
+  const rank=po=>{ const c=po.split(':')[1]; const i=CMD_CODES.indexOf(c); return i>=0?i:c==='FS'?50:100; };
+  return out.sort((a,b)=>rank(a.post)-rank(b.post)||a.post.localeCompare(b.post)||a.name.localeCompare(b.name)); }
 function multiTaskForm(){ const auds=taskAudiences(), gts=groupTargets();
   const pre=S.edit.mtk||{};
-  const st=pre._ok?pre:(S.edit.mtk={_ok:1,mode:pre.mode||(auds.length?'sq':'group'),title:'',details:'',due:'',link:'',sq:'ALL',aud:pre.aud||(auds.length===1?[auds[0]]:[]),gaud:[],lead:{}});
+  const st=pre._ok?pre:(S.edit.mtk={_ok:1,mode:pre.mode||(auds.length?'sq':'group'),title:'',details:'',due:'',link:'',sq:'ALL',aud:pre.aud||(auds.length===1?[auds[0]]:[]),gaud:[],poc:''});
   const opts=st.mode==='group'?gts:auds; const sel=st.mode==='group'?st.gaud:st.aud; const lab=st.mode==='group'?groupLabel:audLabel;
   const toggle=a=>{ const k=st.mode==='group'?'gaud':'aud'; st[k]=st[k].includes(a)?st[k].filter(x=>x!==a):[...st[k],a]; render(); };
-  // a Group division with two chiefs (A3 Training and A3 MAE): the CoS / Staff Supt can name who takes lead
-  const leadPick=sel.filter(a=>!/^P/.test(a)).map(a=>[a,holders(GROUP+':'+a)]).filter(([a,hs])=>hs.length>1);
   const save=async ev=>{ if(!st.title.trim()) return toast('Give the tasker a title.'); if(!sel.length) return toast('Pick who it goes to.');
     const btn=ev.currentTarget; btn.disabled=true; const sq=st.mode==='group'?GROUP:st.sq; const groupSent=sq!=='ALL'&&sq!==GROUP;
     let file=null; if(st._newFile){ file=await uploadFile(st._newFile,sel.length>1?{sq:GROUP,div:'ALL',c:'item',pub:true}:{sq,div:sel[0],c:'item',up:groupSent}); if(!file){ btn.disabled=false; return; } }
-    for(const a of sel){ const ld=st.lead[a]?holders(GROUP+':'+a).find(p=>p.email===st.lead[a]):null;
-      await putRec('items',{t:'task',title:st.title.trim(),details:st.details,due:st.due,link:st.link,sq,div:a,up:groupSent,k:st.due||'',file,lead:ld?ld.email:'',leadName:ld?ld.name:'',fromPost:myPostFor(GROUP,a),fromName:myName(),created:new Date().toISOString(),closed:false}); }
+    const poc=pocOptions().find(o=>o.key===st.poc); const batch=Date.now().toString(36)+Math.random().toString(36).slice(2,6); const created=new Date().toISOString();
+    for(const a of sel){
+      await putRec('items',{t:'task',title:st.title.trim(),details:st.details,due:st.due,link:st.link,sq,div:a,up:groupSent,k:st.due||'',file,pocName:poc?poc.name:'',pocPost:poc?poc.post:'',batch,fromPost:myPostFor(GROUP,a),fromName:myName(),created,closed:false}); }
     S.edit.mtk=null; closeDialog(); toast(sel.length>1?`Posted ${sel.length} taskers`:'Tasker posted'); };
   const chip=(a)=>{ const on=sel.includes(a); const col=st.mode==='group'?'#0E6E78':audColor(a);
     return h('label',{class:'chip',style:`cursor:pointer;padding:6px 10px;border:2px solid ${on?col:'var(--line)'};background:${on?col:'transparent'};color:${on?'#fff':'inherit'}`},h('input',{type:'checkbox',checked:on,onchange:()=>toggle(a),style:'display:none'}),lab(a)); };
@@ -2406,11 +2439,11 @@ function multiTaskForm(){ const auds=taskAudiences(), gts=groupTargets();
         h('div',{class:'row',style:'gap:6px'},h('span',{class:'small muted',style:'width:110px'},'Division chiefs'),gts.filter(a=>!/^P/.test(a)&&a!=='FS').map(chip)))
       :h('div',{class:'row',style:'gap:6px'},auds.map(chip)),
       h('div',{class:'small muted',style:'margin-top:4px'},st.mode==='group'?'Goes to that Group job only. Each one you pick gets its own copy.':'Each one you pick gets its own copy, and each squadron answers it for itself.')),
-    leadPick.length?h('div',{class:'fgrid'},leadPick.map(([a,hs])=>h('label',{class:'f'},`Lead for ${divLabel(a)}`,h('select',{onchange:e=>{ st.lead[a]=e.target.value; }},[h('option',{value:''},`Either ${divLabel(a)} chief`),...hs.map(p=>h('option',{value:p.email,selected:st.lead[a]===p.email},p.name))])))):null,
     h('div',{class:'fgrid'},
       fld(st,'title','Tasker',{wide:true,ph:st.mode==='group'?'Turnover slide to the CoS':'Submit Spring training plans'}),
       st.mode==='group'?null:fld(st,'sq','Which squadrons',{type:'select',options:[['ALL','All squadrons (CS11–CS20)'],...SQS().map(u=>[u,unitLabel(u)])]}),
       fld(st,'due','Suspense',{type:'date'}),
+      h('label',{class:'f'},'POC (questions go to)',h('select',{onchange:e=>{ st.poc=e.target.value; }},[h('option',{value:''},'No POC'),...pocOptions().map(o=>h('option',{value:o.key,selected:st.poc===o.key},`${o.name} · ${postLabel(o.post)}`))])),
       fld(st,'link','Link (Teams, SharePoint, form)',{type:'url',ph:'https://'}),
       fld(st,'details','Details',{type:'textarea',wide:true,rows:5,ph:'What “done” looks like, the format you want, what to upload.'}),
       h('label',{class:'f wide'},'Attachment (optional, up to 4 MB)',h('input',{type:'file',onchange:e=>{ st._newFile=e.target.files[0]||null; }}))),
