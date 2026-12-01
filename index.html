@@ -275,7 +275,7 @@ const localDay=s=>{ if(!s) return ''; const d=new Date(s); return isNaN(d)?Strin
 const daysTo=s=>s?Math.round((new Date(s+'T12:00')-new Date(today()+'T12:00'))/864e5):null;
 const uid=()=>Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
 const norm=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
-const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+const plural=(n,w,pl)=>`${n} ${n===1?w:(pl||w+'s')}`;
 function confirmBtn(label,onYes,cls='btn sm danger'){ const w=h('span'); const b=h('button',{class:cls,type:'button',onclick:()=>w.replaceChildren(h('span',{class:'confirm'},'Sure? ',h('button',{class:'btn sm danger',type:'button',onclick:onYes},'Yes'),h('button',{class:'btn sm',type:'button',onclick:()=>w.replaceChildren(b)},'No')))},label); w.append(b); return w; }
 function dueChip(due,done){ if(!due) return h('span',{class:'chip grey'},'No suspense'); const n=daysTo(due); if(done) return h('span',{class:'chip ok'},'Due '+fmtShort(due));
   return h('span',{class:'chip '+(n<0?'bad':n<=3?'sun':'grey')},n<0?`${-n}d late · ${fmtShort(due)}`:n===0?'Due today':`Due ${fmtShort(due)} · ${n}d`); }
@@ -294,14 +294,14 @@ const cfg=()=>Object.assign({},CFG_DEFAULT,(S.cfg||{}));
 const UNITS=()=>cfg().units&&cfg().units.length?cfg().units:DEFAULT_UNITS;
 const SQS=()=>UNITS().filter(u=>u!==GROUP);
 const DIVS=()=>cfg().divs&&cfg().divs.length?cfg().divs:DEFAULT_DIVS;
-const divLabel=c=>/^P/.test(c)&&CMD.find(x=>x[0]===c.slice(1))?'Group '+CMD.find(x=>x[0]===c.slice(1))[1]:c==='ALL'?'All divisions':c==='CC'?'Squad Coms':c==='COS'?'Chiefs of Staff':c==='SEL'?'SELs':c==='CMD'?'Command staff':(DIVS().find(d=>d[0]===c)||[c,c])[1];
+const divLabel=c=>c==='PP'?'Permanent Party':/^P/.test(c)&&CMD.find(x=>x[0]===c.slice(1))?'Group '+CMD.find(x=>x[0]===c.slice(1))[1]:c==='ALL'?'All divisions':c==='CC'?'Squad Coms':c==='COS'?'Chiefs of Staff':c==='SEL'?'SELs':c==='CMD'?'Command staff':(DIVS().find(d=>d[0]===c)||[c,c])[1];
 const unitLabel=u=>u===GROUP?'Group 2':u==='ALL'?'All squadrons':u;
-function postLabel(p){ const [u,c]=String(p).split(':'); const cmd=CMD.find(x=>x[0]===c);
+function postLabel(p){ const [u,c]=String(p).split(':'); if(c==='PP') return 'Permanent Party'; const cmd=CMD.find(x=>x[0]===c);
   const who=u===GROUP?'Group':u; if(cmd) return `${who} ${cmd[1]}`; if(c==='FS') return `${who} First Sergeant`; return `${who} ${divLabel(c)} Division Chief`; }
 // everything the rules look at, worked out from the list of posts (saved on the person's access record by an admin)
 function derive(posts){ posts=[...new Set((posts||[]).filter(p=>/^[A-Za-z0-9]+:[A-Za-z0-9]+$/.test(p)))];
   const cmdUnits=[],unitDivs=[],divs=[],units=[],gDivs=[];
-  posts.forEach(p=>{ const [u,c]=p.split(':'); if(!units.includes(u)) units.push(u);
+  posts.forEach(p=>{ const [u,c]=p.split(':'); if(c==='PP') return; if(!units.includes(u)) units.push(u);
     if(CMD_CODES.includes(c)){ if(!cmdUnits.includes(u)) cmdUnits.push(u); }
     else { unitDivs.push(u+':'+c); if(!divs.includes(c)) divs.push(c); if(u===GROUP&&!gDivs.includes(c)) gDivs.push(c); } });
   return {posts,cmdUnits,unitDivs,divs,units,gDivs}; }
@@ -309,13 +309,16 @@ function derive(posts){ posts=[...new Set((posts||[]).filter(p=>/^[A-Za-z0-9]+:[
 /* ---- who sees what (the same logic as firestore.rules, so the screen never shows less or more than the database allows) ---- */
 const ME=()=>S.me||derive([]);
 const isGroupCmd=(m=ME())=>m.cmdUnits.includes(GROUP);
+// Permanent Party: view only. Sees what Group command staff see on the Duty tab, every strategic calendar, and the files
+// Group command staff publish for them. Never tasked; writes nothing.
+const isPP=(m=ME())=>(m.posts||[]).includes(GROUP+':PP');
 // Group sees a squadron's taskers and paperwork only when Group sent them or the squadron sent them up (up == true).
-function groupLane(d,m=ME()){ return (isGroupCmd(m)||m.gDivs.includes(d.div))&&(d.sq==='ALL'||d.sq===GROUP||d.up===true); }
+function groupLane(d,m=ME()){ return (isGroupCmd(m)||isPP(m)||m.gDivs.includes(d.div))&&(d.sq==='ALL'||d.sq===GROUP||d.up===true); }
 function canSeeItem(d,m=ME()){ const {sq,div}=d;
   return groupLane(d,m) || m.cmdUnits.includes(sq) || m.unitDivs.includes(sq+':'+div)
     || (div==='ALL'&&m.units.includes(sq))
     || (sq==='ALL'&&(div==='ALL'||m.divs.includes(div)||m.cmdUnits.length>0)); }
-function canSeeCal(d,m=ME()){ const {sq,div}=d;
+function canSeeCal(d,m=ME()){ const {sq,div}=d; if(isPP(m)) return true;
   return m.cmdUnits.includes(sq) || m.unitDivs.includes(sq+':'+div) || (div==='ALL'&&m.units.includes(sq))
     || (d.up===true&&(isGroupCmd(m)||m.gDivs.includes(div))) || d.pub===true; }
 // may this person create a record for UNIT / DIVISION?
@@ -359,6 +362,7 @@ function writeDivs(u,m=ME()){ return [['ALL','All divisions'],['CC','Command sta
 // units whose calendar this person can open
 function calUnits(m=ME()){ if(isGroupCmd(m)) return UNITS(); const set=new Set(m.units); if(m.gDivs.length) SQS().forEach(u=>set.add(u)); return UNITS().filter(u=>set.has(u)); }
 function scopeChips(m=ME()){ const out=[];
+  if(isPP(m)) out.push(['Permanent Party: view only','sky']);
   if(isGroupCmd(m)) out.push(['Group 2 and every squadron: everything','sun']);
   m.gDivs.forEach(c=>out.push([`${divLabel(c)} across Squadrons 11–20`,'sky']));
   m.cmdUnits.filter(u=>u!==GROUP).forEach(u=>out.push([`${u}: everything`,'grape']));
@@ -398,14 +402,14 @@ const DB={
     return {sq,div,t:t||'',up:!!up,pub:!!pub,k:k||'',j,by:S.uid,own:own||S.uid,at:S.demo?Date.now():firebase.firestore.FieldValue.serverTimestamp()}; },
 };
 // which queries this person runs: one per slice they can see, so the database can prove each one is allowed
-function itemScopes(m=ME()){ const q=[];
+function itemScopes(m=ME()){ const q=[]; if(isPP(m)) return [{sq:'ALL'},{up:true},{sq:GROUP}];
   if(isGroupCmd(m)){ q.push({sq:'ALL'},{up:true}); } else m.gDivs.forEach(d=>q.push({sq:'ALL',div:d},{up:true,div:d}));
   m.cmdUnits.forEach(u=>q.push({sq:u}));
   m.unitDivs.forEach(x=>{ const [u,d]=x.split(':'); if(!m.cmdUnits.includes(u)) q.push({sq:u,div:d}); });
   m.units.forEach(u=>{ if(!m.cmdUnits.includes(u)) q.push({sq:u,div:'ALL'}); });
   if(m.cmdUnits.length){ if(!isGroupCmd(m)) q.push({sq:'ALL'}); } else { m.divs.forEach(d=>{ if(!m.gDivs.includes(d)) q.push({sq:'ALL',div:d}); }); q.push({sq:'ALL',div:'ALL'}); }
   return q; }
-function calScopes(m=ME()){ const q=[];
+function calScopes(m=ME()){ const q=[]; if(isPP(m)) return [{}];
   m.cmdUnits.forEach(u=>q.push({sq:u}));
   m.unitDivs.forEach(x=>{ const [u,d]=x.split(':'); if(!m.cmdUnits.includes(u)) q.push({sq:u,div:d}); });
   m.units.forEach(u=>{ if(!m.cmdUnits.includes(u)) q.push({sq:u,div:'ALL'}); });
@@ -503,10 +507,11 @@ function go(t,sub){ S.tab=t; if(sub) Object.assign(S.sub,sub); try{ history.repl
 function seg(key,opts,def,onSet){ const cur=S.sub[key]||def; return [cur,h('div',{class:'seg',role:'group'},opts.map(([k,l])=>h('button',{type:'button','aria-pressed':String(cur===k),onclick:()=>{ S.sub[key]=k; ls('sub',S.sub); if(onSet) onSet(k); render(); }},l)))]; }
 function head(title,lede,...right){ return h('div',{class:'row',style:'align-items:flex-end;margin-bottom:14px'},h('div',{style:'flex:1;min-width:240px'},h('h2',{class:'pg'},title),lede?h('p',{class:'lede',style:'margin:0'},lede):null),...right); }
 const emptyState=m=>h('div',{class:'empty'},m);
-const visibleTabs=()=>TABS.filter(([k])=>(k!=='admin'||S.isAdmin)&&(k!=='astaff'||dutyTabs().length>0)&&(k!=='tasks'||taskersTabVisible()));
+const ppTab=k=>!isPP()||isGroupStaff()||['home','astaff','cal','files','misc'].includes(k);
+const visibleTabs=()=>TABS.filter(([k])=>ppTab(k)&&(k!=='admin'||S.isAdmin)&&(k!=='astaff'||dutyTabs().length>0)&&(k!=='tasks'||taskersTabVisible()));
 function renderTabs(){
   if(S.signedIn&&!visibleTabs().some(([k])=>k===S.tab)) S.tab='home';
-  const tabs=TABS.filter(([k])=>(k!=='admin'||S.isAdmin)&&(k!=='astaff'||dutyTabs().length>0)&&(k!=='tasks'||taskersTabVisible()));
+  const tabs=TABS.filter(([k])=>ppTab(k)&&(k!=='admin'||S.isAdmin)&&(k!=='astaff'||dutyTabs().length>0)&&(k!=='tasks'||taskersTabVisible()));
   const waiting=reviewQueue().length, openT=myOpenTaskers(); const openCmd=openT.filter(t=>['CC','ALL','SEL','FS'].includes(t.div)).length, open=openT.filter(t=>staffDivs().includes(t.div)).length;
   $('#tabs').replaceChildren(...(S.signedIn?tabs:[]).map(([k,l])=>h('button',{type:'button','aria-current':S.tab===k?'page':null,onclick:()=>go(k)},l,
     k==='astaff'&&open?h('span',{class:'badge'},open):null, k==='home'&&!isGroupStaff()&&openT.length?h('span',{class:'badge'},openT.length):null, k==='tasks'&&waiting?h('span',{class:'badge'},waiting):null, k==='files'&&waiting?h('span',{class:'badge'},waiting):null)));
@@ -589,11 +594,11 @@ function taskerDoneForMe(t){ if(t.closed) return true; const mine=myAckUnits(t);
 const batchKey=t=>t.batch||[t.title,t.fromName,t.due,String(t.created||'').slice(0,16)].join('|');
 const batchOf=t=>taskers().filter(x=>x.own===t.own&&batchKey(x)===batchKey(t));
 // My Board: what you have to do, plus what you sent. Everything else you oversee is on the Taskers tab.
-function myBoardTaskers(){ if(!S.signedIn) return []; const seen=new Set(), out=[];
-  for(const t of taskers().filter(t=>t.own===S.uid||ackRowsFor(t).length).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9'))){
-    if(t.own===S.uid){ const k=batchKey(t); if(seen.has(k)) continue; seen.add(k); const cps=batchOf(t); if(cps.every(taskerDoneForMe)) continue; out.push({...t,_copies:cps}); }
-    else if(!taskerDoneForMe(t)) out.push({...t,_copies:[t]}); }
-  return out; }
+// My Board lists only taskers given to you: for Group staff, the ones sent to their own Group job. Everything they send
+// or oversee lives on the Taskers and Duty tabs.
+function myBoardTaskers(){ if(!S.signedIn||isPP()) return [];
+  const mineFor=t=>isGroupStaff()?(t.sq===GROUP&&myAckUnits(t).length>0):ackRowsFor(t).length>0;
+  return taskers().filter(t=>mineFor(t)&&!t.closed&&!myAckUnits(t).every(u=>isDoneSt(ackStatus(t,u)))).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9')).map(t=>({...t,_copies:[t]})); }
 function batchCard(cps){ cps=cps.map(c=>S.items.get(c.id)||c); const t=cps[0]; if(cps.length===1) return taskerCard(t);
   const open=cps.filter(c=>!c.closed);
   return h('div',{class:'stack'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},t.title),dueChip(t.due,!open.length)),
@@ -614,7 +619,7 @@ function homeOverview(){
   const m=ME(); const t=today();
   const open=myBoardTaskers();
   const dueWeek=open.filter(x=>x.due&&daysTo(x.due)<=7);
-  const wait=reviewQueue(), back=returnedToMe();
+  const wait=reviewQueue(), back=returnedToMe(); const gStaff=isGroupStaff();
   const evs=[...S.cal.values()].filter(e=>(e.end||e.start)>=t&&daysTo(e.start)<=21).sort((a,b)=>a.start.localeCompare(b.start));
   const hr=new Date().getHours(); const hi=hr<12?'Good morning':hr<18?'Good afternoon':'Good evening';
   return h('div',{class:'stack'},
@@ -624,17 +629,16 @@ function homeOverview(){
       h('div',{style:'opacity:.85;margin-bottom:12px;position:relative'},m.posts.length?m.posts.map(postLabel).join(' · '):'No position on file yet'),
       h('div',{class:'scope',style:'position:relative'},scopeChips().map(([l,c])=>h('span',{class:'chip '+c},l)))),
     !m.posts.length&&!S.isAdmin?h('div',{class:'banner warn'},h('b',null,'No position on file. '),'You only see Group-wide announcements. Ask the Group Chief of Staff to add your position in Admin → People & positions.'):null,
-    h('div',{class:'kpis'},
+    isPP()?ppHomePanels():null,
+    isPP()?null:h('div',{class:'kpis'},
       kpi(open.length,'Open taskers',()=>goTaskers()),
       kpi(dueWeek.length,'Due in 7 days',()=>goTaskers(),dueWeek.some(x=>daysTo(x.due)<0)?'var(--coral)':null),
-      kpi(wait.length+back.length,wait.length?'Submissions to review':'Returned to you',()=>goFiles()),
+      gStaff?kpi(open.filter(x=>x.due&&daysTo(x.due)<0).length,'Overdue',()=>goTaskers(),open.some(x=>x.due&&daysTo(x.due)<0)?'var(--coral)':null):kpi(wait.length+back.length,wait.length?'Submissions to review':'Returned to you',()=>goFiles()),
       kpi(evs.length,'Events next 3 weeks',()=>go('cal'))),
-    h('div',{class:'grid2'},
-      h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},'Your taskers'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>goTaskers()},'All taskers')),
-        open.length?h('ul',{class:'list'},open.slice(0,8).map(x=>{ const n=x._copies.length, mine=x.own===S.uid;
-          const to=x.sq===GROUP?(n>1?plural(n,'Group job'):groupLabel(x.div)):`${x.sq==='ALL'?'All squadrons':unitLabel(x.sq)} · ${n>1?plural(n,'position'):divLabel(x.div)}`;
-          return h('li',{class:'click',style:'cursor:pointer',onclick:()=>openDialog(()=>batchCard(x._copies))},h('div',{class:'grow'},h('b',null,x.title),h('div',{class:'small muted'},mine?`You sent → ${to}${x.pocName?' · POC '+x.pocName:''}`:`${x.fromPost?postLabel(x.fromPost):x.fromName||''} → ${to}`)),dueChip(x.due)); })):h('p',{class:'muted'},'Nothing open. Nice.')),
-      h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},back.length&&!wait.length?'Returned to you':'Submissions to review'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>goFiles()},'Files')),
+    isPP()?null:h('div',{class:gStaff?'':'grid2'},
+      h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},gStaff?'Taskers for you':'Your taskers'),h('span',{class:'spacer'}),gStaff?h('span',{class:'small muted'},'Taskers you send or oversee are on the Taskers and Duty tabs.'):h('button',{class:'btn sm',onclick:()=>goTaskers()},'All taskers')),
+        open.length?h('ul',{class:'list'},open.slice(0,12).map(x=>h('li',{class:'click',style:'cursor:pointer',onclick:()=>openDialog(()=>taskerCard(S.items.get(x.id)||x))},h('div',{class:'grow'},h('b',null,x.title),h('div',{class:'small muted'},`From ${x.fromPost?postLabel(x.fromPost):x.fromName||'—'}${x.pocName?' · POC '+x.pocName:''}${x.sq===GROUP?'':' → '+unitLabel(x.sq)+' · '+divLabel(x.div)}`)),dueChip(x.due)))):h('p',{class:'muted'},gStaff?'No taskers sent to you right now.':'Nothing open. Nice.')),
+      gStaff?null:h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},back.length&&!wait.length?'Returned to you':'Submissions to review'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>goFiles()},'Files')),
         (wait.length||back.length)?h('ul',{class:'list'},[...back,...wait].slice(0,10).map(a=>{ const t=S.items.get(a.tid)||{}; return h('li',null,stChip(a.status),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(a.tid)))},t.title||'Tasker'),h('div',{class:'small muted'},`${a.sq} · ${divLabel(a.div)} · ${plural(filesOf(a).length,'file')}${a.status==='Returned'&&a.reviewNote?' · '+a.reviewNote:''}`))); })):h('p',{class:'muted'},'Nothing waiting on you.'))),
     ME().posts.includes(GROUP+':EX')?allSubmissionsPanel():null,
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},'Coming up'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>go('cal')},'Calendar')),
@@ -676,11 +680,12 @@ function taskerCard(t){
     t.details?h('div',{class:'preline small'},t.details):null,
     (t.link||t.file)?h('div',{class:'row'},linkChip(t.link),fileChip(t.file)):null,
     groupView&&vis.length>1?h('div',{class:'sqgrid'},vis.map(u=>{ const a=ackOf(t,u)||{}; return h('div',{class:'sq '+(a.status||''),title:a.note||''},u,h('small',null,ST_LABEL[a.status||''])); })):null,
-    groupView?answersList(t,vis):null,
+    groupView&&t.sq!==GROUP?answersList(t,vis):null,
+    t.sq===GROUP&&!mine.length?h('div',{class:'small'},'Status: ',stChip(ackStatus(t,GROUP)),' ',ackStatus(t,GROUP)==='Accepted'?h('b',null,'Complete'):ST_LABEL[ackStatus(t,GROUP)]):null,
     mine.length?h('div',{class:'stack',style:'gap:6px'},mine.map(u=>ackRow(t,u))):null,
     h('div',{class:'row'},linkRow('task',t),h('span',{class:'spacer'}),...(canManageTask(t)?[
       h('button',{class:'btn sm',onclick:()=>openDialog(()=>taskerForm(t))},'Edit'),
-      h('button',{class:'btn sm '+(t.closed?'':'ok'),onclick:()=>putRec('items',{...t,closed:!t.closed}).then(()=>toast(t.closed?'Reopened':'Marked complete'))},t.closed?'Reopen':'Mark complete'),
+      t.sq===GROUP&&mine.length?null:h('button',{class:'btn sm '+(t.closed?'':'ok'),onclick:()=>putRec('items',{...t,closed:!t.closed}).then(()=>toast(t.closed?'Reopened':'Marked complete'))},t.closed?'Reopen':'Mark complete'),
       confirmBtn('Delete',async()=>{ await delRec('items',t.id); for(const u of units){ if(ackOf(t,u)) await delRec('acks',t.id+'__'+u).catch(()=>{}); } closeDialog(); toast('Deleted'); })]:[])));
 }
 function reviewAck(t,a,status,note){ return putRec('acks',{...a,status,reviewNote:note||'',reviewer:myName(),reviewedAt:new Date().toISOString()}).then(()=>toast(status==='Accepted'?`Accepted ${a.sq}`:`Returned to ${a.sq}`)); }
@@ -696,22 +701,24 @@ function answersList(t,units){ const l=units.map(u=>[u,ackOf(t,u)]).filter(([u,a
           a.status!=='Accepted'?h('button',{class:'btn sm ok',onclick:()=>reviewAck(t,a,'Accepted',rv.note.trim())},'Accept'):null):null); }))); }
 function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak_'+t.id+u; const ed=S.edit[k]||(S.edit[k]={note:a.note||'',link:a.link||''});
   const base={...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id};
-  const save=async(status,extra={})=>{ await putRec('acks',{...base,files:filesOf(a),file:null,...extra,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Done'?'Tasker submitted':'Saved'); };
+  const auto=t.sq===GROUP; // a tasker to a Group job is complete the moment its holder submits it: no review step
+  const save=async(status,extra={})=>{ if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
+    await putRec('acks',{...base,files:filesOf(a),file:null,...extra,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
   const addFiles=async list=>{ const out=filesOf(a); for(const f of list){ const up=await uploadFile(f,{sq:u,div:t.div,c:'item',up:true}); if(up) out.push(up); } await save(st||'Working',{files:out}); };
-  const locked=st==='Accepted';
+  const locked=st==='Accepted'||(auto&&st==='Done');
   return h('div',{class:'ackbox'},h('div',{class:'row'},h('b',{style:'min-width:46px'},u),stChip(st,t.due&&daysTo(t.due)<0),h('b',{class:'small'},ST_LABEL[st]),h('span',{class:'spacer'}),a.who?h('span',{class:'small muted'},`${a.who}${a.when?' · '+fmtShort(localDay(a.when)):''}`):null),
     st==='Returned'?h('div',{class:'banner bad small',style:'margin:0'},h('b',null,'Returned by '+(a.reviewer||'Group')+': '),a.reviewNote||'See the tasker.',' Fix it and submit again.'):null,
-    st==='Accepted'?h('div',{class:'banner ok small',style:'margin:0'},h('b',null,'Accepted'),a.reviewer?' by '+a.reviewer:'',a.reviewNote?': '+a.reviewNote:''):null,
+    locked?h('div',{class:'banner ok small',style:'margin:0'},h('b',null,auto?'Complete':'Accepted'),a.reviewer?' by '+a.reviewer:'',a.reviewNote?': '+a.reviewNote:''):null,
     locked?h('div',{class:'row'},a.note?h('div',{class:'small preline grow'},a.note):null,linkChip(a.link),filesOf(a).map(fileChip)):
     h('div',{class:'stack',style:'gap:8px'},
-      h('div',{class:'fgrid'},h('label',{class:'f wide'},'Information for Group',h('textarea',{rows:2,placeholder:'Answer, numbers, or what you did',oninput:e=>ed.note=e.target.value},ed.note)),
+      h('div',{class:'fgrid'},h('label',{class:'f wide'},auto?'Notes (optional)':'Information for Group',h('textarea',{rows:2,placeholder:'Answer, numbers, or what you did',oninput:e=>ed.note=e.target.value},ed.note)),
         h('label',{class:'f'},'Link (optional)',h('input',{type:'url',placeholder:'https://',value:ed.link,oninput:e=>ed.link=e.target.value})),
         h('label',{class:'f'},'Upload files to this tasker’s folder',h('input',{type:'file',multiple:true,onchange:e=>{ const l=[...e.target.files]; if(l.length) addFiles(l); }}))),
       filesOf(a).length?h('div',{class:'row'},h('span',{class:'small muted'},'In the folder:'),filesOf(a).map(f=>h('span',{class:'row',style:'gap:2px'},fileChip(f),st!=='Done'?h('button',{class:'btn sm danger','aria-label':'Remove '+f.name,onclick:async()=>{ await deleteFile(f); await save(st,{files:filesOf(a).filter(x=>x.id!==f.id)}); }},'×'):null))):null,
-      h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit tasker.'),
+      auto?null:h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit tasker.'),
       h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},'Submitted. Waiting on Group.'):null,
         h('button',{class:'btn sm',onclick:()=>save(st==='Done'?'Working':st||'Working')},st==='Done'?'Withdraw to edit':'Save'),
-        st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>save('Done')},'Submit tasker'):null))); }
+        st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>save('Done')},auto?'Submit and mark complete':'Submit tasker'):null))); }
 function myPostFor(u,div){ const m=ME(); return m.posts.find(p=>p.startsWith(u+':')&&(CMD_CODES.includes(p.split(':')[1])||p.split(':')[1]===div))||m.posts.find(p=>p.startsWith(GROUP+':'))||m.posts[0]||''; }
 function taskerForm(old,preset){
   const st=S.edit.tk&&S.edit.tk._for===(old&&old.id)?S.edit.tk:(S.edit.tk=old?{...old,_for:old.id}:{_for:undefined,title:'',details:'',due:'',sq:writeUnits()[0]||'',div:'',link:'',...(preset||{})});
@@ -1337,7 +1344,7 @@ function syncDirectory(){ clearTimeout(syncDirectory.t); syncDirectory.t=setTime
   const want=JSON.stringify(ADM.members.map(m=>({name:m.name||m.email,email:m.email,posts:m.posts||[]})).sort((a,b)=>a.name.localeCompare(b.name)));
   const have=JSON.stringify((S.dir.people||[]).map(p=>({name:p.name,email:p.email,posts:p.posts||[]})));
   // Group staff from the roster (name + job only), so POC pickers list them before they sign in
-  const staff=JSON.stringify(rosterAll().filter(r=>String(r.post||'').startsWith(GROUP+':')).map(r=>({name:r.name,post:r.post})).sort((a,b)=>String(a.post).localeCompare(String(b.post))||String(a.name).localeCompare(String(b.name))));
+  const staff=JSON.stringify(rosterAll().flatMap(r=>r.posts.filter(po=>String(po).startsWith(GROUP+':')).map(po=>({name:r.name,post:po}))).sort((a,b)=>String(a.post).localeCompare(String(b.post))||String(a.name).localeCompare(String(b.name))));
   const haveStaff=JSON.stringify(S.dir.staff||[]);
   if(!watchRoster.loaded&&!rosterAll().length&&want===have) return;
   if(want!==have||(watchRoster.loaded&&staff!==haveStaff)) FB.fs.doc('directory/all').set({j:JSON.stringify({people:JSON.parse(want),staff:watchRoster.loaded?JSON.parse(staff):(S.dir.staff||[])}),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()}).catch(e=>console.warn('dir',e)); },2000); }
@@ -1349,6 +1356,7 @@ async function rebuildDirectory(changed,rec){ const list=allMembers().filter(m=>
 // "CS20 A4/6", "G2 CC", "Group First Sergeant", "CS15:FS" → post codes
 function parsePost(text){ const t=String(text||'').trim(); const m=t.match(/^(G2|Group|CS\s?-?\d{1,2})[\s:]+(.+)$/i); if(!m) return null;
   let u=m[1].toUpperCase().replace(/[\s-]/g,''); if(u==='GROUP') u=GROUP; if(/^CS\d$/.test(u)) u='CS0'+u.slice(2);
+  if(/^(permanent party|perm party|pp|aoc|amt|ptc)\b/i.test(m[2].trim())) return GROUP+':PP';
   const r=norm(m[2]).replace(/\s+(c[1-4]c|c\/\s?[a-z].*)$/,'').replace(/\s+(c[1-4]c|c\/\s?[a-z].*)$/,'').replace(/^((cadet|squadron|sq|group|grp|unit)\s+)+/,'').replace(/\s*\(.*\)$/,'').replace(/division chief|div chief|director|chief$/,'').replace(/^(deputy|vice) commander$/,'deputy').trim();
   const cmd=CMD.find(([c,l])=>norm(c)===r||norm(l)===r)||(/^(commander|cc)$/.test(r)?CMD[0]:/^(deputy|cd|cv|vice)/.test(r)?CMD[1]:/^(exec|ex|executive)/.test(r)?CMD[4]:/^(supt|staff supt|staff superintendent|superintendent)$/.test(r)?CMD[5]:/^(cos|chief of staff)$/.test(r)?CMD[2]:/^(sel|senior enlisted)/.test(r)?CMD[3]:null);
   if(cmd) return u+':'+cmd[0]; if(/^(fs|first s(er)?g(eant|t)?|shirt)$/.test(r)) return u+':FS';
@@ -1373,7 +1381,7 @@ function adminPeople(){
   const st=S.edit.adm||(S.edit.adm={bulk:'',q:'',addU:{},addP:{}});
   const mems=allMembers().filter(m=>!st.q||norm(m.email+' '+m.name+' '+(m.posts||[]).map(postLabel).join(' ')).includes(norm(st.q))).sort((a,b)=>(a.name||a.email).localeCompare(b.name||b.email));
   const admins=allMembers().filter(m=>m.role==='admin');
-  const posOpts=[...CMD,...DIVS()];
+  const posOpts=[...CMD,...DIVS(),['PP','Permanent Party (Group 2, view only)']];
   return h('div',{class:'stack'},
     admins.length<2?h('div',{class:'banner warn small'},h('b',null,'Fewer than two site admins. '),'Add a second (ideally from the Class of 2028) so the site never depends on one person.'):null,
     h('div',{class:'grid2'},
@@ -1393,7 +1401,7 @@ function adminPeople(){
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},`People (${allMembers().length})`),h('span',{class:'spacer'}),h('input',{type:'text',placeholder:'Search…',value:st.q,style:'max-width:200px',onchange:e=>{ st.q=e.target.value; render(); }})),
       h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Person','Positions','Add a position','Admin',''].map(x=>h('th',null,x)))),
         h('tbody',null,mems.map(m=>{ const k=m.email; st.addU[k]=st.addU[k]||''; st.addP[k]=st.addP[k]||'';
-          return h('tr',null,h('td',null,h('input',{type:'text',value:m.name||'',placeholder:'Name',style:'min-width:140px;padding:3px 6px',onchange:e=>saveMember(k,e.target.value.trim(),m.posts,m.role).then(()=>toast('Saved'))}),h('div',{class:'small mono muted',style:'overflow-wrap:anywhere'},k),h('div',{class:'small muted'},m.slot?'Found as: '+((rosterAll().find(x=>x.id===m.slot)||{}).name||m.slot.split('__')[1].replace('-',' '))+' · '+postLabel(m.slot.split('__')[0]):'Added by an admin')),
+          return h('tr',null,h('td',null,h('input',{type:'text',value:m.name||'',placeholder:'Name',style:'min-width:140px;padding:3px 6px',onchange:e=>saveMember(k,e.target.value.trim(),m.posts,m.role).then(()=>toast('Saved'))}),h('div',{class:'small mono muted',style:'overflow-wrap:anywhere'},k),h('div',{class:'small muted'},m.slot?'Found on the UMD as: '+((rosterAll().find(x=>x.id===m.slot)||{}).name||String(m.slot.split('__')[1]||'').replace('-',' ')):'Added by an admin')),
             h('td',null,h('div',{class:'row',style:'gap:4px'},(m.posts||[]).length?(m.posts||[]).map(p=>h('span',{class:'chip sky'},postLabel(p),' ',h('button',{class:'linkbtn',style:'color:var(--coral);text-decoration:none','aria-label':'Remove '+postLabel(p),onclick:()=>saveMember(k,m.name,(m.posts||[]).filter(x=>x!==p),m.role).then(()=>toast('Removed'))},'×'))):h('span',{class:'small muted'},'None'))),
             h('td',null,h('div',{class:'row',style:'gap:4px;flex-wrap:nowrap'},h('select',{style:'width:auto;padding:3px',onchange:e=>st.addU[k]=e.target.value},[['','Unit…'],...UNITS().map(u=>[u,u])].map(([u,l])=>h('option',{value:u,selected:st.addU[k]===u},l))),
               h('select',{style:'width:auto;padding:3px',onchange:e=>st.addP[k]=e.target.value},[['','Position…'],...posOpts].map(([c,l])=>h('option',{value:c,selected:st.addP[k]===c},l))),
@@ -1402,8 +1410,12 @@ function adminPeople(){
             h('td',null,k===S.email?h('span',{class:'small muted'},'you'):confirmBtn('Remove',()=>{ if(m.role==='admin'&&admins.length<=1) return toast('The site needs at least one admin.'); return removeMember(k).then(()=>toast('Removed')); }))); }))))));
 }
 function adminRequests(){ const r=S.demo?[]:ADM.requests;
-  return h('div',{class:'panel'},h('h3',null,'People who couldn’t be matched to the UMD'),h('p',{class:'small muted'},'They signed in with Google but their name and job didn’t match a roster spot (a spelling difference, a nickname, or a job not on the UMD yet). Approve gives them the job they picked.'),
-    r.length?h('ul',{class:'list'},r.map(x=>{ const post=/^[A-Za-z0-9]+:[A-Za-z0-9]+$/.test(x.post||'')?x.post:''; return h('li',null,h('div',{class:'grow'},h('b',null,x.name||'(no name)'),post?h('span',{class:'chip sky',style:'margin-left:6px'},postLabel(post)):null,h('div',{class:'small mono muted'},x.email),x.note?h('div',{class:'small'},x.note):null),
+  return h('div',{class:'panel'},h('h3',null,'People who couldn’t be matched to the UMD'),h('p',{class:'small muted'},'They signed in with Google but their name and the access code didn’t match the roster (a mistyped code, a nickname, or someone not on the UMD yet). If their name is on the roster, Approve gives them those jobs; otherwise Add them in People & positions.'),
+    r.length?h('ul',{class:'list'},r.map(x=>{ const post=/^[A-Za-z0-9]+:[A-Za-z0-9]+$/.test(x.post||'')?x.post:'';
+      // a roster person with the same first and last name (they likely mistyped the code): approve gives them that record
+      const hit=normName(x.name)&&rosterAll().find(y=>normName(y.name)===normName(x.name)&&!y.claimedBy);
+      return h('li',null,h('div',{class:'grow'},h('b',null,x.name||'(no name)'),post?h('span',{class:'chip sky',style:'margin-left:6px'},postLabel(post)):null,hit?h('span',{class:'chip ok',style:'margin-left:6px'},'On the roster: '+hit.posts.map(postLabel).join(', ')):h('span',{class:'chip grey',style:'margin-left:6px'},'Not found on the roster'),h('div',{class:'small mono muted'},x.email),x.note?h('div',{class:'small'},x.note):null),
+      hit?h('button',{class:'btn sm pri',onclick:async()=>{ await saveMember(x.email,hit.name,hit.posts,'member'); if(!S.demo){ await FB.fs.doc('members/'+x.email).update({slot:hit.id}).catch(()=>{}); await FB.fs.doc('roster/'+hit.id).update({claimedBy:x.email,claimedAt:new Date().toISOString()}).catch(()=>{}); await FB.fs.doc('requests/'+x.email).delete().catch(()=>{}); } toast('Approved: '+hit.name); }},'Approve'):
       post?h('button',{class:'btn sm pri',onclick:async()=>{ await saveMember(x.email,x.name||'',[post],'member'); toast('Approved: '+(x.name||x.email)); }},'Approve'):h('button',{class:'btn sm',onclick:()=>{ S.edit.adm=S.edit.adm||{addU:{},addP:{}}; S.edit.adm.bulk=`${x.email}, ${x.name||''}, `; S.sub.adm='people'; render(); }},'Add'),
       confirmBtn('Dismiss',()=>FB.fs.doc('requests/'+x.email).delete())); })):h('p',{class:'muted'},'No one is waiting.')); }
 function adminSettings(){ const st=S.edit.set||(S.edit.set=JSON.parse(JSON.stringify(cfg())));
@@ -1428,7 +1440,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.11.27';
+const SITE_VERSION='2026.12.01';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }
@@ -1475,7 +1487,7 @@ function adminHealth(){ const st=S.edit.health||(S.edit.health={});
    information page the Group division chief keeps current. */
 // First Sergeants live under Command Staff, not A-Staff
 // A-Staff is for Group staff only: Group command staff see every division, a Group division chief sees theirs. First Sergeants live under Command Staff.
-const divTabs=(m=ME())=>(seesAllAStaff(m)?DIVS():DIVS().filter(([c])=>m.gDivs.includes(c))).filter(([c])=>c!=='FS');
+const divTabs=(m=ME())=>(seesAllAStaff(m)||isPP(m)?DIVS():DIVS().filter(([c])=>m.gDivs.includes(c))).filter(([c])=>c!=='FS');
 const DIV_COLORS={A1:'#7A5AF8',A2:'#2F5FA8',A3:'#17975F',A46:'#C77C02',SE:'#B4486B',FS:'#C0392B'};
 const divColor=c=>({CC:'#14385C',COS:'#0E6E78',FS:'#C0392B',SEL:'#5B4B8A'})[c]||DIV_COLORS[c]||'#1497A3';
 function goTaskers(){ if(!isGroupStaff()&&sqTaskerUnits().length) return go('tasks'); if(!isGroupStaff()){ S.sub.lane=sqLanes()[0]?laneKey(sqLanes()[0]):'over'; return go('home'); } if(taskersTabVisible()) return go('tasks'); const d=divTabs(); if(d.length) go('astaff'); else go('home'); }
@@ -1580,8 +1592,8 @@ function divTool(c){
 /* ================= DUTY =================
    One tab for Group staff: a page for each squadron job Group oversees (Squad Coms, Chiefs of Staff, First Sergeants)
    and each A-Staff division. What you see follows your Group job (taskAudiences / divTabs in core). */
-const DUTY_CMD=[['CC','Squad Coms'],['COS','Chiefs of Staff'],['FS','First Sergeants']];
-const dutyTabs=()=>[...DUTY_CMD.filter(([c])=>taskAudiences().includes(c)),...divTabs()];
+const DUTY_CMD=[['CC','Squad Coms'],['SEL','SELs'],['COS','Chiefs of Staff'],['FS','First Sergeants']];
+const dutyTabs=()=>[...DUTY_CMD.filter(([c])=>isPP()||taskAudiences().includes(c)),...divTabs()];
 VIEWS.astaff=function(){
   const tabs=dutyTabs(); if(!tabs.length) return emptyState('The Duty tab is for Group staff.');
   let c=S.sub.div; if(!tabs.some(d=>d[0]===c)) c=tabs[0][0];
@@ -1886,7 +1898,8 @@ const canEditRefs=()=>S.isAdmin||isGroupCmd();
    Two parts. Tasker folders: every tasker has a folder per squadron, filled when squadrons submit. Library: a log of
    important files, each filed under a unit and a division. Who sees what follows the usual rules: squadron command
    staff see their squadron, a division chief sees their division, Group command staff see everything. */
-function filesBody(){ const [v,vSeg]=seg('filesv2',[['folders','Folders'],['lib','Library']],'folders');
+function filesBody(){ if(isPP()&&!isGroupStaff()) return ppFiles(); const [v,vSeg]=seg('filesv2',[['folders','Folders'],['lib','Library'],...(canPublishPP()?[['pp','Published to PP']]:[])],'folders');
+  if(v==='pp') return h('div',{class:'stack'},h('div',{class:'row'},h('span',{class:'small muted',style:'flex:1'},'What Permanent Party sees, by division. Publish a file here, or use “Publish to PP” on any stored file.'),vSeg),ppFiles());
   return h('div',{class:'stack'},h('div',{class:'row'},h('span',{class:'small muted',style:'flex:1'},v==='folders'?'A folder for every unit and division you can see. Store files straight into a folder, and every tasker adds a sub-folder that fills as squadrons submit.':'Important files, logged by unit and division. Add one with “Log a file”.'),vSeg),
     v==='lib'?fileLibrary():folderTree(null)); }
 const libItems=()=>[...S.items.values()].filter(x=>x.t==='lib');
@@ -1919,7 +1932,7 @@ function libLogForm(old){ const units=writeUnits(); const st=S.edit.lb||(S.edit.
       h('label',{class:'f wide'},'Upload a file: Excel, Word, PDF… (up to 4 MB)',st.file?h('div',{class:'row'},fileChip(st.file),h('button',{class:'btn sm danger',type:'button',onclick:()=>{ st.file=null; render(); }},'Remove')):null,h('input',{type:'file',onchange:e=>{ st._newFile=e.target.files[0]||null; }}))),
     h('div',{class:'small muted'},'Who sees it: that unit’s command staff and the chief of that division (in that unit, or at Group), plus Group command staff. “All divisions” means everyone in that unit.'),
     h('div',{class:'row'},old?confirmBtn('Delete',async()=>{ await delRec('items',old.id); S.edit.lb=null; closeDialog(); }):null,h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.lb=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:save},'Save'))); }
-VIEWS.files=function(){ const m=ME(); const scope=m.units.filter(u=>u!==GROUP).map(u=>m.cmdUnits.includes(u)?`${u} (every division)`:`${u} ${m.unitDivs.filter(x=>x.startsWith(u+':')).map(x=>divLabel(x.split(':')[1])).join(', ')}`).join(' · ');
+VIEWS.files=function(){ const m=ME(); if(isPP()&&!isGroupStaff()) return h('div',{class:'stack'},head('Files','Files Group 2 command staff have published for Permanent Party, by division.'),ppFiles()); const scope=m.units.filter(u=>u!==GROUP).map(u=>m.cmdUnits.includes(u)?`${u} (every division)`:`${u} ${m.unitDivs.filter(x=>x.startsWith(u+':')).map(x=>divLabel(x.split(':')[1])).join(', ')}`).join(' · ');
   const g=isGroupCmd()?'Every squadron, every division.':m.gDivs.length?`Every squadron’s ${m.gDivs.filter(c=>c!=='FS').map(divLabel).join(', ')||'First Sergeant'} files.`:'';
   return h('div',{class:'stack'},head('Files',[g,scope?`Your squadron: ${scope}.`:''].filter(Boolean).join(' ')||'Files you can see.'),filesBody()); };
 function refsView(){ const l=refsList(); const ed=canEditRefs();
@@ -1967,7 +1980,7 @@ function folderTree(onlyDiv){ const q=norm(S.sub.fq||''); const dl=onlyDiv?[].co
       h('div',{class:'stack',style:'gap:8px;margin-top:8px'},divs.map(x=>h('details',{class:'box sub',open:onlyDiv||divs.length===1||q?true:null},h('summary',null,h('span',{class:'dot',style:`background:${divColor(x.c)}`}),' ',x.l,h('span',{class:'small muted',style:'font-weight:400'},`  ${plural(x.count,'file')}`)),
         h('div',{class:'row',style:'margin:6px 0'},h('span',{class:'spacer'}),canWrite(u,x.c)?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.sf=null; openDialog(()=>storeForm(u,x.c)); }},'⬆ Store a file here'):null),
         x.sf.length?h('ul',{class:'list'},x.sf.map(f=>h('li',null,h('span',{class:'docicon'},/\.(xlsx?|csv)$/i.test((f.file&&f.file.name)||'')?'📗':f.file?'📄':'🔗'),h('div',{class:'grow'},h('b',null,f.title),f.note?h('div',{class:'small muted'},f.note):null,h('div',{class:'small muted'},`${f.who||'—'}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),
-          fileChip(f.file),linkChip(f.link),(f.own===S.uid||canWrite(u,x.c))?confirmBtn('Delete',async()=>{ if(f.file) await deleteFile(f.file); await delRec('items',f.id); }):null))):null,
+          fileChip(f.file),linkChip(f.link),canPublishPP()?h('button',{class:'btn sm',onclick:()=>{ S.edit.ppf={title:f.title,note:f.note||'',link:f.link||'',file:f.file||null,folder:ppFolderFor(x.c)}; openDialog(ppForm); }},'Publish to PP'):null,(f.own===S.uid||canWrite(u,x.c))?confirmBtn('Delete',async()=>{ if(f.file) await deleteFile(f.file); await delRec('items',f.id); }):null))):null,
         x.tf.length?h('ul',{class:'list'},x.tf.map(f=>h('li',null,stChip(f.a.status,f.t.due&&daysTo(f.t.due)<0),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(f.t.id)||f.t))},'📂 '+f.t.title),
             h('div',{class:'small muted'},`Tasker · ${ST_LABEL[f.a.status||'']}${f.t.due?' · due '+fmtShort(f.t.due):''}${f.a.who?' · '+f.a.who:''}`),f.a.note?h('div',{class:'small preline'},f.a.note):null),
           h('div',{class:'row',style:'gap:4px;justify-content:flex-end'},f.files.length?f.files.map(fileChip):h('span',{class:'small muted'},'Empty'),linkChip(f.a.link))))):null,
@@ -2062,6 +2075,37 @@ function builderAAR(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
         {text:`RECOMMENDATIONS. ${d.recs||'None.'}`,subs:[]}];
       return buildMemo({kind:'memo',unitLine:unitLine(d.unit),to:d.to,from:`${unitOffice(d.unit)}/A3`,date:d.date,subject:`After Action Report: ${d.title||'[event]'}${d.when?' ('+fmtShort(d.when)+')':''}`,refs:'',paras,closing:d.poc?`The point of contact for this report is ${d.poc}.`:'',sig1:d.sig1,sig2:d.sig2,atts:'',cc:'',ind:false,indorse:{}}); },
       ()=>`${d.unit} AAR - ${d.title||'training'}.pdf`,'After Action Report',()=>`${d.unit} AAR: ${d.title||''}`)); }
+
+/* ================= PERMANENT PARTY: files Group command staff publish for them =================
+   Items t:'ppf' under Group 2 (sq G2), one folder per division. Group command staff publish and remove; Permanent Party view. */
+const PP_FOLDERS=[['CMD','Command Staff'],['A1','A1'],['A2','A2'],['A3','A3'],['A46','A4/6']];
+const ppFolderFor=c=>PP_FOLDERS.some(f=>f[0]===c)?c:'CMD';
+const canPublishPP=()=>S.isAdmin||isGroupCmd();
+const ppItems=()=>[...S.items.values()].filter(x=>x.t==='ppf').sort((a,b)=>String(b.added||'').localeCompare(String(a.added||'')));
+function ppForm(){ const st=S.edit.ppf||(S.edit.ppf={title:'',note:'',link:'',file:null,folder:'CMD'});
+  const save=async ev=>{ if(!st._newFile&&!st.file&&!st.link) return toast('Pick a file or paste a link.'); ev.currentTarget.disabled=true;
+    let file=st.file; if(st._newFile){ file=await uploadFile(st._newFile,{sq:GROUP,div:st.folder,c:'item',up:false}); if(!file){ ev.currentTarget.disabled=false; return; } }
+    await putRec('items',{t:'ppf',sq:GROUP,div:st.folder,up:false,k:today(),title:(st.title||(file&&file.name)||'Link').trim(),note:st.note,link:st.link,file:file||null,who:myName(),added:new Date().toISOString()});
+    S.edit.ppf=null; closeDialog(); toast('Published to Permanent Party › '+PP_FOLDERS.find(f=>f[0]===st.folder)[1]); };
+  return h('div',{class:'stack'},h('h3',null,'Publish to Permanent Party'),
+    h('div',{class:'fgrid'},fld(st,'folder','Folder',{type:'select',options:PP_FOLDERS}),
+      st.file?h('div',{class:'f wide'},h('div',{class:'small muted'},'File'),h('div',{class:'row'},fileChip(st.file))):h('label',{class:'f wide'},'File: Excel, Word, PDF… (up to 4 MB)',h('input',{type:'file',onchange:e=>{ st._newFile=e.target.files[0]||null; if(st._newFile&&!st.title) st.title=st._newFile.name.replace(/\.[^.]+$/,''); }})),
+      fld(st,'title','Name',{ph:'Uses the file name if blank'}),fld(st,'link','Or a link (Teams/SharePoint)',{type:'url',ph:'https://'}),fld(st,'note','Note (optional)',{type:'textarea',rows:2,wide:true})),
+    h('div',{class:'small muted'},'Permanent Party can open everything published here. Keep FOUO and personal information out unless they should have it.'),
+    h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.ppf=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:save},'Publish'))); }
+function ppFiles(){ const all=ppItems(); const ed=canPublishPP();
+  return h('div',{class:'stack'},PP_FOLDERS.map(([c,l])=>{ const l2=all.filter(x=>x.div===c);
+    return h('div',{class:'panel',style:`border-left:5px solid ${c==='CMD'?'#0E6E78':divColor(c)}`},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'📁 '+l),h('span',{class:'small muted'},plural(l2.length,'file')),ed?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.ppf={title:'',note:'',link:'',file:null,folder:c}; openDialog(ppForm); }},'+ Publish here'):null),
+      l2.length?h('ul',{class:'list',style:'margin-top:6px'},l2.map(f=>h('li',null,h('span',{class:'docicon'},f.file?'📄':'🔗'),h('div',{class:'grow'},h('b',null,f.title),f.note?h('div',{class:'small muted'},f.note):null,h('div',{class:'small muted'},`${f.who||'—'}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),
+        fileChip(f.file),linkChip(f.link),ed?confirmBtn('Unpublish',()=>delRec('items',f.id)):null))):h('p',{class:'small muted',style:'margin:6px 0 0'},'Nothing published yet.')); })); }
+function ppHomePanels(){ const l=ppItems().slice(0,8); const t=today(); const evs=[...S.cal.values()].filter(e=>(e.end||e.start)>=t&&daysTo(e.start)<=21).sort((a,b)=>a.start.localeCompare(b.start));
+  return h('div',{class:'grid2'},
+    h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Recently published for you'),h('button',{class:'btn sm',onclick:()=>go('files')},'All files')),
+      l.length?h('ul',{class:'list'},l.map(f=>h('li',null,h('div',{class:'grow'},h('b',null,f.title),h('div',{class:'small muted'},`${(PP_FOLDERS.find(x=>x[0]===f.div)||[0,f.div])[1]}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),fileChip(f.file),linkChip(f.link)))):h('p',{class:'muted'},'Nothing published yet.')),
+    h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Where to look'),h('span',null)),
+      h('ul',{class:'list'},h('li',null,h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>go('astaff')},'Duty'),h('div',{class:'small muted'},'Every squadron duty and division: taskers and their progress, trackers and libraries.'))),
+        h('li',null,h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>go('cal')},'Strategic Calendar'),h('div',{class:'small muted'},`Every Group and squadron calendar. ${plural(evs.length,'event')} in the next 3 weeks.`))),
+        h('li',null,h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>go('files')},'Files'),h('div',{class:'small muted'},'Files Group command staff published for you, by division.')))))); }
 </script>
 <script>
 /* ================= DIVISION LIBRARY =================
@@ -2245,18 +2289,36 @@ function normName(n){ let t=String(n||'').toLowerCase().replace(/[’']/g,'');
   if(t.includes(',')){ const [last,rest]=t.split(',',2); t=(rest||'')+' '+last; }
   const w=t.replace(/[^a-z\s-]/g,' ').split(/\s+/).map(x=>x.replace(/^-+|-+$/g,'')).filter(x=>x&&!RANKS.test(x)&&x.length>1&&!/^(jr|sr|ii|iii|iv)$/.test(x));
   return w.length?(w.length===1?w[0]:w[0]+'-'+w[w.length-1]):''; }
-const slotId=(post,name)=>post&&normName(name)?`${post}__${normName(name)}`:'';
+// Sign-in: Group access code + first and last name. A person's roster record is roster/{code__first-last}, so it can only be
+// opened by someone who knows the code (no one can list the roster). The code is never in the website's files: admins set it
+// in Admin → Load the UMD and it lives in secret/gate, which only admins can read.
+const normCode=c=>String(c||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const personId=(code,name)=>normCode(code)&&normName(name)?`${normCode(code)}__${normName(name)}`:'';
 const prettyName=n=>String(n||'').replace(/\s+/g,' ').trim().replace(/^(C[1-4]C|Cadet|Cdt)\s+/i,'');
-const ADM_R={roster:[]};
+const ADM_R={roster:[],code:null};
 function watchRoster(){ if(S.demo||watchRoster.on||!S.isAdmin) return; watchRoster.on=true;
+  DB.listeners.push(FB.fs.doc('secret/gate').onSnapshot(d=>{ ADM_R.code=d.exists?(d.data().code||''):''; schedule(); },e=>{ console.warn(e); ADM_R.code=''; }));
   DB.listeners.push(FB.fs.collection('roster').onSnapshot(q=>{ ADM_R.roster=q.docs.map(d=>({id:d.id,...d.data()})); watchRoster.loaded=true; if(typeof syncDirectory==='function') syncDirectory(); schedule(); },e=>console.warn(e))); }
-const rosterAll=()=>S.demo?(DEMO.roster||[]):ADM_R.roster;
-function rosterRec(slot,name,post){ return {name:prettyName(name),post,...derive([post]),claimedBy:'',claimedAt:''}; }
-async function rosterPut(rec){ if(S.demo){ DEMO.roster=(DEMO.roster||[]).filter(x=>x.id!==rec.id).concat([rec]); return; } const {id,...d}=rec; await FB.fs.doc('roster/'+id).set(d); }
+const rosterAll=()=>(S.demo?(DEMO.roster||[]):ADM_R.roster).map(r=>({...r,posts:Array.isArray(r.posts)&&r.posts.length?r.posts:(r.post?[r.post]:[])}));
+const gateCode=()=>S.demo?(DEMO.code||'demo'):ADM_R.code;
+const isOldSlot=id=>/^[A-Za-z0-9]+:[A-Za-z0-9]+__/.test(id);
+function personRec(name,posts){ posts=[...new Set(posts)].sort(); return {name:prettyName(name),posts,...derive(posts),claimedBy:'',claimedAt:''}; }
+async function rosterPut(rec){ if(S.demo){ DEMO.roster=(DEMO.roster||[]).filter(x=>x.id!==rec.id).concat([rec]); return; } const {id,...d}=rec; delete d.post; await FB.fs.doc('roster/'+id).set(d); }
 async function rosterDel(id){ if(S.demo){ DEMO.roster=(DEMO.roster||[]).filter(x=>x.id!==id); return; } await FB.fs.doc('roster/'+id).delete(); }
 async function rosterFree(id){ if(!id) return; if(S.demo){ const r=(DEMO.roster||[]).find(x=>x.id===id); if(r){ r.claimedBy=''; r.claimedAt=''; } return; } await FB.fs.doc('roster/'+id).update({claimedBy:'',claimedAt:''}).catch(()=>{}); }
-// the person signing in claims a job: one batch writes their access record and marks the roster record claimed
-async function claimJob(name,post){ const id=slotId(post,name); if(!id) return {err:'Type your first and last name.'};
+// set or change the access code: every roster record moves to its new ID (old job-based records are merged per person),
+// and people already signed in keep their access
+async function setGateCode(code){ const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.');
+  const groups=new Map();
+  for(const r of rosterAll()){ const k=normName(r.name); if(!k) continue; const g=groups.get(k)||{name:r.name,posts:[],claimedBy:'',claimedAt:'',old:[]}; g.posts.push(...r.posts); if(r.claimedBy&&!g.claimedBy){ g.claimedBy=r.claimedBy; g.claimedAt=r.claimedAt||''; } g.old.push(r.id); groups.set(k,g); }
+  if(S.demo){ DEMO.code=c; } else await FB.fs.doc('secret/gate').set({code:c,at:new Date().toISOString()});
+  const mem=new Map(allMembers().map(m=>[m.email,m]));
+  for(const [k,g] of groups){ const id=`${c}__${k}`; await rosterPut({id,...personRec(g.name,g.posts),claimedBy:g.claimedBy,claimedAt:g.claimedAt});
+    for(const o of g.old) if(o!==id) await rosterDel(o);
+    const m=g.claimedBy&&mem.get(g.claimedBy); if(m&&m.slot!==id&&!S.demo) await FB.fs.doc('members/'+m.email).update({slot:id}).catch(()=>{}); }
+  if(S.demo) DEMO.code=c; else ADM_R.code=c; toast('Access code saved'); render(); }
+// the person signing in claims their record: one batch writes their access record and marks the roster record claimed
+async function claimJob(name,code){ const id=personId(code,name); if(!id) return {err:normName(name)?'Type the access code.':'Type your first and last name.'};
   let r; try{ const s=await FB.fs.doc('roster/'+id).get(); if(!s.exists) return {err:'nomatch'}; r=s.data(); }catch(e){ return {err:e.code==='permission-denied'?'nomatch':'net'}; }
   if(r.claimedBy&&r.claimedBy!==S.email) return {err:'taken'};
   const me=FB.fs.doc('members/'+S.email), slot=FB.fs.doc('roster/'+id), at=new Date().toISOString();
@@ -2268,13 +2330,13 @@ async function claimJob(name,post){ const id=slotId(post,name); if(!id) return {
    The job's unit: "Group …" → Group 2; "CS20 …"/"Squadron 20 …" → that squadron; otherwise the row's squadron number.
    Phone numbers and emails are never saved. */
 function parseUmdLoose(rows){ const out=[]; let unit='';
-  const isCls=c=>/^c[1-4]c$/i.test(c), isRank=c=>/^c\/\s?[a-z]/i.test(c)||/^(cadet|cdt)$/i.test(c), isEmail=c=>/@/.test(c), isSq=c=>/^(cs\s?-?)?\d{1,2}$/i.test(c), isPhone=c=>(c.replace(/\D/g,'').length>=7)&&/^[\d\s()+.-]+$/.test(c);
+  const isCls=c=>/^c[1-4]c$/i.test(c), isRank=c=>/^c\/\s?[a-z]/i.test(c)||/^(cadet|cdt|gen|lt\s?gen|maj\s?gen|brig\s?gen|col|lt\s?col|maj|capt|1st\s?lt|2nd\s?lt|1lt|2lt|cmsgt|smsgt|msgt|tsgt|ssgt|sra|a1c|amn|mr|mrs|ms|dr)\.?$/i.test(c), isEmail=c=>/@/.test(c), isSq=c=>/^(cs\s?-?)?\d{1,2}$/i.test(c), isPhone=c=>(c.replace(/\D/g,'').length>=7)&&/^[\d\s()+.-]+$/.test(c);
   rows.forEach(r=>{ const cells=r.map(c=>c.trim()).filter(Boolean); if(!cells.length) return;
     if(cells.length===1){ const s=cells[0]; const n=s.match(/(?:CS|Squadron)\s*-?(\d{1,2})/i); if(n) unit='CS'+n[1].padStart(2,'0'); else if(/group/i.test(s)) unit=GROUP; return; }
     const text=cells.filter(c=>!isCls(c)&&!isRank(c)&&!isEmail(c)&&!isSq(c)&&!isPhone(c));
     const pos=text[0]||'', name=text[1]||''; const sqCell=cells.find(isSq); const rank=cells.find(isRank)||'';
     let u=''; const m=pos.match(/(?:\bCS|Squadron)\s*-?(\d{1,2})\b/i);
-    if(/^\s*(deputy\s+)?group\b|\bgroup\b/i.test(pos)) u=GROUP; else if(m) u='CS'+m[1].padStart(2,'0'); else if(unit) u=unit; else if(sqCell) u='CS'+sqCell.replace(/\D/g,'').padStart(2,'0');
+    if(/^\s*(deputy\s+)?group\b|\bgroup\b|permanent party|^(aoc|amt|pp)\b/i.test(pos)) u=GROUP; else if(m) u='CS'+m[1].padStart(2,'0'); else if(unit) u=unit; else if(sqCell) u='CS'+sqCell.replace(/\D/g,'').padStart(2,'0');
     const job=pos.replace(/(?:\bCS|Squadron)\s*-?\d{1,2}\b/i,'').trim();
     out.push({unit:u,pos,name:name.replace(/\s+/g,' '),rank,email:'',guessed:false,post:u&&job?parsePost(u+' '+job):null}); });
   return out.length?{rows:out}:{err:'Nothing to read. Paste the UMD rows from Excel.'}; }
@@ -2286,7 +2348,7 @@ function parseUmdRows(text){ const rows=String(text||'').split(/\r?\n/).map(r=>r
   rows.slice(start).forEach(r=>{ const g=k=>map[k]!==undefined?(r[map[k]]||''):'';
     // a section row like "CS20" or "Cadet Squadron 20" or "Group 2 Staff" sets the unit for the rows under it
     const filled=r.filter(Boolean); if(filled.length===1&&!g('pos')){ const s=filled[0]; const n=s.match(/(?:CS|Squadron)\s*-?(\d{1,2})/i); if(n) unit='CS'+String(n[1]).padStart(2,'0'); else if(/group/i.test(s)) unit=GROUP; return; }
-    let u=g('unit')||unit; const n=String(u).match(/(\d{1,2})/); u=/group|^g2$/i.test(u)?GROUP:n?'CS'+n[1].padStart(2,'0'):u;
+    let u=g('unit')||unit; const n=String(u).match(/(\d{1,2})/); u=/group|^g2$/i.test(u)||/permanent party|^(aoc|amt|pp)\b/i.test(g('pos'))?GROUP:n?'CS'+n[1].padStart(2,'0'):u;
     let first=g('first'), last=g('last'), name=g('name'); if(!name&&(first||last)) name=`${first} ${last}`.trim(); if(name&&!first&&!last){ const p=name.includes(',')?name.split(',').map(s=>s.trim()).reverse():name.split(/\s+/); first=p[0]; last=p[p.length-1]; }
     let email=(g('email').match(/[^\s<>,;]+@[^\s<>,;]+/)||[''])[0].toLowerCase(), guessed=false;
     const yy=(g('cls').match(/(\d{2})\s*$/)||[])[1];
@@ -2294,39 +2356,63 @@ function parseUmdRows(text){ const rows=String(text||'').split(/\r?\n/).map(r=>r
     const pos=g('pos'); if(!pos&&!name) return;
     out.push({unit:u,pos,name:name.replace(/\s+/g,' '),rank:g('rank'),email,guessed,post:u&&pos?parsePost(u+' '+pos):null}); });
   return {rows:out}; }
-// compare the pasted UMD with the roster already loaded: new jobs, unchanged jobs, jobs that leave (their holder loses access)
-function umdPlan(rows){ const want=new Map();
-  rows.forEach(r=>{ if(!r.post||!normName(r.name)) return; const id=slotId(r.post,r.name); if(!want.has(id)) want.set(id,{id,name:r.name,post:r.post}); });
-  const have=new Map(rosterAll().map(x=>[x.id,x]));
-  const add=[...want.values()].filter(x=>!have.has(x.id)), same=[...want.values()].filter(x=>have.has(x.id));
+// compare the pasted UMD with the roster: one record per person (all their jobs). New people, people whose jobs changed,
+// people not in this paste (removed only by Replace)
+function umdPlan(rows){ const code=gateCode(); const want=new Map(), seenFull=new Map(), dupNames=new Set();
+  rows.forEach(r=>{ if(!r.post||!normName(r.name)) return; const k=normName(r.name); const id=`${code}__${k}`;
+    const full=prettyName(r.name).toLowerCase(); if(seenFull.has(k)&&seenFull.get(k)!==full) dupNames.add(prettyName(r.name)); seenFull.set(k,full);
+    const w=want.get(id)||{id,name:r.name,posts:[]}; if(!w.posts.includes(r.post)) w.posts.push(r.post); want.set(id,w); });
+  const have=new Map(rosterAll().map(x=>[x.id,x])); const key=l=>[...l].sort().join();
+  const add=[...want.values()].filter(x=>!have.has(x.id));
+  const changed=[...want.values()].filter(x=>have.has(x.id)&&key(have.get(x.id).posts)!==key(x.posts)).map(x=>({...x,old:have.get(x.id)}));
+  const same=[...want.values()].filter(x=>have.has(x.id)&&key(have.get(x.id).posts)===key(x.posts));
   const drop=[...have.values()].filter(x=>!want.has(x.id));
-  return {add,same,drop,noAccess:rows.filter(r=>!r.post),noName:rows.filter(r=>r.post&&!normName(r.name))}; }
-function umdPanel(){ watchRoster(); const st=S.edit.umd||(S.edit.umd={text:''}); const parsed=st.text.trim()?parseUmdRows(st.text):null; const plan=parsed&&parsed.rows?umdPlan(parsed.rows):null;
+  return {add,changed,same,drop,dupNames:[...dupNames],noAccess:rows.filter(r=>!r.post),noName:rows.filter(r=>r.post&&!normName(r.name))}; }
+// write a person's record; if they already signed in, their access changes with it
+async function putPerson(x,keepOld){ const old=x.old||{}; const posts=keepOld?[...new Set([...(old.posts||[]),...x.posts])]:x.posts;
+  await rosterPut({id:x.id,...personRec(x.name,posts),claimedBy:old.claimedBy||'',claimedAt:old.claimedAt||''});
+  if(old.claimedBy){ const m=allMembers().find(y=>y.email===old.claimedBy); if(m) await saveMember(m.email,m.name,m.role==='admin'?[...new Set([...(m.posts||[]),...posts])]:posts,m.role); } }
+function gatePanel(){ const code=gateCode(); const st=S.edit.gate||(S.edit.gate={code:'',open:false}); const old=rosterAll().some(r=>isOldSlot(r.id));
+  if(code===null) return h('div',{class:'panel'},h('p',{class:'muted small'},'Loading…'));
+  return h('div',{class:'panel stack'},h('h3',{style:'margin:0'},'Sign-in access code'),
+    !code?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'No access code yet. '),'No one can sign in by name until you set one. Pick the code you’ll give Group 2 and save it here.'):
+      h('p',{class:'small',style:'margin:0'},'Current code: ',h('b',{class:'mono'},code),'. People sign in with Google, then type this code and their first and last name as listed on their squadron’s UMD. The code isn’t in the website’s files; only site admins can see it here.'),
+    old&&code?h('div',{class:'banner warn small',style:'margin:0'},'Some roster records are still in the old name-and-job format. Save the code again to convert them.'):null,
+    (!code||st.open)?h('div',{class:'row'},h('input',{type:'text',placeholder:'New access code',value:st.code,style:'max-width:240px',oninput:e=>{ st.code=e.target.value; }}),
+      h('button',{class:'btn pri',onclick:async()=>{ await setGateCode(st.code); S.edit.gate=null; }},code?'Change code':'Save code'),code?h('button',{class:'btn',onclick:()=>{ S.edit.gate=null; render(); }},'Cancel'):null,
+      h('div',{class:'small muted',style:'flex-basis:100%'},'Letters and numbers only; capitals and spaces don’t matter. Changing it doesn’t sign anyone out: it only changes what new people type.')):
+      h('div',{class:'row'},h('button',{class:'btn sm',onclick:()=>{ st.open=true; render(); }},'Change the code'),old?h('button',{class:'btn sm pri',onclick:()=>setGateCode(code)},'Convert old records'):null)); }
+function umdPanel(){ watchRoster(); const st=S.edit.umd||(S.edit.umd={text:''}); const code=gateCode();
+  const parsed=st.text.trim()?parseUmdRows(st.text):null; const plan=code&&parsed&&parsed.rows?umdPlan(parsed.rows):null;
   const list=(t,l,f,cls)=>l.length?h('details',{class:'box',open:cls==='bad'?true:null},h('summary',null,h('b',null,`${t} (${l.length})`)),h('ul',{class:'list',style:'margin-top:6px'},l.slice(0,300).map(x=>h('li',{class:'small'},f(x))))):null;
-  const R=rosterAll(); const claimed=R.filter(x=>x.claimedBy);
-  return h('div',{class:'stack'},
+  const R=rosterAll(); const claimed=R.filter(x=>x.claimedBy); const jobs=l=>l.map(postLabel).join(', ');
+  return h('div',{class:'stack'},gatePanel(),
     h('div',{class:'panel stack'},h('h3',{style:'margin:0'},'Load the UMD'),
-      h('p',{class:'small muted',style:'margin:0'},'Copy the UMD rows from Excel and paste them here, with or without a header row: Job, Class, Rank, Name, Squadron, Phone, Email. Jobs starting with “Group” are Group 2 staff; squadron jobs use the squadron in the job (“CS20 A4/6”) or the Squadron column. Phone numbers and emails aren’t saved. Each row with a job the site uses becomes a spot on the roster; people sign in with Google, type their name and pick their job, and when both match a spot they’re in. They must type the name as the UMD has it (Elizabeth, not Libby).'),
+      h('p',{class:'small muted',style:'margin:0'},'Copy the UMD rows from Excel and paste them here, with or without a header row: Job, Class, Rank, Name, Squadron, Phone, Email. Jobs starting with “Group” are Group 2 staff; squadron jobs use the squadron in the job (“CS20 A4/6”) or the Squadron column. Phone numbers and emails aren’t saved. Each person with a job the site uses goes on the roster with all their jobs; they get in by typing the access code and their name as the UMD has it (Elizabeth, not Libby).'),
+      !code?h('div',{class:'banner warn small',style:'margin:0'},'Set the access code above first.'):null,
       h('textarea',{rows:6,placeholder:'Group Commander\tC1C\tC/Col\tSophie Kent\t12\t…\nCS20 A4/6 Division Chief\tC2C\tC/Capt\tFirst Last\t20\t…',value:st.text,oninput:e=>{ st.text=e.target.value; },onchange:()=>render()}),
       parsed&&parsed.err?h('div',{class:'banner bad small'},parsed.err):null,
       plan?h('div',{class:'stack',style:'gap:8px'},
-        h('div',{class:'row small'},h('span',{class:'chip ok'},`${plan.add.length} new jobs`),h('span',{class:'chip grey'},`${plan.same.length} unchanged`),h('span',{class:'chip grey'},`${plan.drop.length} already on the roster (kept)`)),
-        list('New on the roster',plan.add,x=>[h('b',null,prettyName(x.name)),' · ',postLabel(x.post)]),
-        list('Already on the roster, not in this paste: Add keeps them; only Replace removes them',plan.drop,x=>[h('b',null,x.name),' · ',postLabel(x.post),x.claimedBy?' · claimed by '+x.claimedBy:' · not claimed']),
+        h('div',{class:'row small'},h('span',{class:'chip ok'},`${plan.add.length} new people`),plan.changed.length?h('span',{class:'chip sky'},`${plan.changed.length} with new jobs`):null,h('span',{class:'chip grey'},`${plan.same.length} unchanged`),h('span',{class:'chip grey'},`${plan.drop.length} already on the roster (kept)`)),
+        plan.dupNames.length?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'Same first and last name twice: '),plan.dupNames.join(', '),'. They share one sign-in record with both jobs. Remove one of them from the paste and give that person access in People & positions instead.'):null,
+        list('New on the roster',plan.add,x=>[h('b',null,prettyName(x.name)),' · ',jobs(x.posts)]),
+        list('Jobs change (whoever signed in gets the new access)',plan.changed,x=>[h('b',null,prettyName(x.name)),' · ',jobs(x.old.posts),' → ',jobs(x.posts)]),
+        list('Already on the roster, not in this paste: Add keeps them; only Replace removes them',plan.drop,x=>[h('b',null,x.name),' · ',jobs(x.posts),x.claimedBy?' · signed in as '+x.claimedBy:' · not signed in yet']),
         list('No name in the row',plan.noName,x=>`${x.unit} ${x.pos}`,'bad'),
         list('On the UMD with no site access (position not used here)',plan.noAccess,x=>`${x.unit||'?'} · ${x.pos||'?'} · ${x.name}`),
         h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.umd=null; render(); }},'Clear'),
-          plan.add.length?h('button',{class:'btn pri',onclick:async()=>{ let n=0; try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; } S.edit.umd=null; toast(`Added ${plural(n,'spot')} · no one removed`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } }},`Add these ${plan.add.length} (remove no one)`):null,
+          (plan.add.length||plan.changed.length)?h('button',{class:'btn pri',onclick:async()=>{ let n=0; try{ for(const x of plan.add){ await putPerson(x); n++; } for(const x of plan.changed){ await putPerson(x,true); n++; } S.edit.umd=null; toast(`Added ${plural(n,'person','people')} · no one removed`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } }},`Add these ${plan.add.length+plan.changed.length} (remove no one)`):null,
           confirmBtn(plan.drop.length?`Replace the whole roster (removes ${plan.drop.length})`:`Replace the roster`,async()=>{ let n=0;
-            try{ for(const x of plan.add){ await rosterPut({id:x.id,...rosterRec(x.id,x.name,x.post)}); n++; }
+            try{ for(const x of plan.add){ await putPerson(x); n++; } for(const x of plan.changed){ await putPerson(x); n++; }
               const mem=new Map(allMembers().map(m=>[m.email,m]));
-              for(const x of plan.drop){ if(x.claimedBy){ const m=mem.get(x.claimedBy); if(m&&m.role!=='admin'&&m.email!==S.email) await removeMember(m.email); else if(m) await saveMember(m.email,m.name,(m.posts||[]).filter(p=>p!==x.post),m.role); } await rosterDel(x.id); n++; }
+              for(const x of plan.drop){ if(x.claimedBy){ const m=mem.get(x.claimedBy); if(m&&m.role!=='admin'&&m.email!==S.email) await removeMember(m.email); } await rosterDel(x.id); n++; }
               S.edit.umd=null; toast(`UMD applied · ${plural(n,'change')}`); render(); }catch(e){ console.error(e); toast('Only site admins can do that.'); } },'btn danger'))):null),
-    h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`Roster (${R.length})`),h('span',{class:'small muted'},`${claimed.length} claimed · ${R.length-claimed.length} waiting`)),
-      R.length?h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Name','Job','Signed in as',''].map(x=>h('th',null,x)))),
-        h('tbody',null,R.slice().sort((a,b)=>String(a.post).localeCompare(String(b.post))||String(a.name).localeCompare(String(b.name))).map(x=>h('tr',null,h('td',null,x.name),h('td',{class:'small'},postLabel(x.post)),
+    h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`Roster (${plural(R.length,'person','people')})`),h('span',{class:'small muted'},`${claimed.length} signed in · ${R.length-claimed.length} not yet`)),
+      R.length?h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Name','Jobs','Signed in as',''].map(x=>h('th',null,x)))),
+        h('tbody',null,R.slice().sort((a,b)=>String(a.posts[0]).localeCompare(String(b.posts[0]))||String(a.name).localeCompare(String(b.name))).map(x=>h('tr',null,h('td',null,x.name,isOldSlot(x.id)?h('div',{class:'small muted'},'old format'):null),h('td',{class:'small'},jobs(x.posts)),
           h('td',{class:'small mono'},x.claimedBy||h('span',{class:'muted'},'not yet')),
-          h('td',null,x.claimedBy?confirmBtn('Free this spot',async()=>{ const m=allMembers().find(y=>y.email===x.claimedBy); if(m&&m.role!=='admin') await removeMember(m.email); else await rosterFree(x.id); toast('Freed: they can claim it again'); render(); }):null)))))):h('p',{class:'small muted'},'Nothing loaded yet.'))); }
+          h('td',null,h('div',{class:'row',style:'gap:4px;flex-wrap:nowrap'},x.claimedBy?confirmBtn('Free',async()=>{ const m=allMembers().find(y=>y.email===x.claimedBy); if(m&&m.role!=='admin') await removeMember(m.email); else await rosterFree(x.id); toast('Freed: they can sign in again'); render(); }):null,
+            confirmBtn('Remove',async()=>{ const m=x.claimedBy&&allMembers().find(y=>y.email===x.claimedBy); if(m&&m.role!=='admin') await removeMember(m.email); await rosterDel(x.id); toast('Removed from the roster'); render(); })))))))):h('p',{class:'small muted'},'Nothing loaded yet.'))); }
 </script>
 <script>
 /* ================= FIRST SERGEANT WEEKLY WRAP-UP =================
@@ -2410,7 +2496,7 @@ VIEWS.tasks=function(){ if(!groupTaskersVisible()) return sqTaskerUnits().length
   const [f,fSeg]=seg('tkv',[['open','Active'],['review','Needs review'],['done','Closed / complete'],['all','All']],'open');
   const pick=S.sub.tka&&secs.includes(S.sub.tka)?S.sub.tka:'any';
   const secOf=t=>t.sq===GROUP?'GROUP':t.div;
-  const gStatus=t=>ackStatus(t,GROUP);
+  const gStatus=t=>{ const x=ackStatus(t,GROUP); return x==='Done'?'Accepted':x; };
   const isComplete=t=>{ if(t.closed) return true; if(t.sq===GROUP) return gStatus(t)==='Accepted'; const p=taskProgress(t); return p.units.length>0&&p.units.every(u=>ackStatus(t,u)==='Accepted'); };
   const needsReview=t=>t.sq===GROUP?gStatus(t)==='Done':taskProgress(t).review>0;
   const all=taskers().filter(t=>t.sq===GROUP?(t.own===S.uid||gts.includes(t.div)||myAckUnits(t).length>0):auds.includes(t.div)&&(t.sq==='ALL'||t.up||t.own===S.uid));
@@ -2436,7 +2522,7 @@ VIEWS.tasks=function(){ if(!groupTaskersVisible()) return sqTaskerUnits().length
       h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Tasker','Sent to','Suspense','Progress',''].map(x=>h('th',null,x)))),h('tbody',null,l.map(row)))))):emptyState(f==='open'?'No active taskers. Post one with + New tasker.':'Nothing here.')); };
 // Group command staff and division chiefs, from the roster (even before they sign in) and from who has signed in; one line per person per job
 function pocOptions(){ const seen=new Set(), out=[];
-  const add=(name,post)=>{ if(!name||!String(post).startsWith(GROUP+':')) return; const k=post+'|'+normName(name); if(seen.has(k)) return; seen.add(k); out.push({key:k,name:prettyName(name),post}); };
+  const add=(name,post)=>{ if(!name||!String(post).startsWith(GROUP+':')||post===GROUP+':PP') return; const k=post+'|'+normName(name); if(seen.has(k)) return; seen.add(k); out.push({key:k,name:prettyName(name),post}); };
   (S.dir.staff||[]).forEach(x=>add(x.name,x.post));
   (S.dir.people||[]).forEach(p=>(p.posts||[]).forEach(po=>add(p.name,po)));
   const rank=po=>{ const c=po.split(':')[1]; const i=CMD_CODES.indexOf(c); return i>=0?i:c==='FS'?50:100; };
@@ -2559,24 +2645,21 @@ function signInPanel(){
   const demoBtn=h('button',{class:'btn',style:'margin:14px auto 0',onclick:()=>startDemo()},'Preview with sample data');
   if(!fbConfigured()) return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Cadet Group 2 Hub'),h('p',{class:'muted'},'This site isn’t connected to its database yet. Follow SETUP.md to create the free Firebase project and paste its settings into config.js.'),h('p',{class:'small muted'},'Meanwhile you can click around with made-up data and switch between positions to see what each person sees.'),demoBtn);
   if(FB.state==='verify') return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Use Google to sign in'),h('p',{class:'muted'},'Email-and-password sign-in has been replaced by Google sign-in. Sign out, then choose Sign in with Google.'),h('button',{class:'btn pri',style:'margin:0 auto;display:block',onclick:fbSignOut},'Sign out and use Google'));
-  if(FB.state==='pending'){ const c=S.edit.claim||(S.edit.claim={name:'',unit:'',pos:'',msg:'',sent:false});
-    const units=UNITS(); const posOpts=[...CMD,...DIVS()];
-    const post=c.unit&&c.pos?c.unit+':'+c.pos:'';
-    const go=async()=>{ if(!normName(c.name)) { c.msg='Type your first and last name.'; return render(); } if(!post){ c.msg='Pick your unit and your job.'; return render(); }
-      c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,post); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
+  if(FB.state==='pending'){ const c=S.edit.claim||(S.edit.claim={name:'',code:'',msg:'',sent:false});
+    const go=async()=>{ if(!normCode(c.code)){ c.msg='Type the Group 2 access code.'; return render(); } if(!normName(c.name)||!/\s/.test(c.name.trim())){ c.msg='Type your first and last name.'; return render(); }
+      c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,c.code); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
       if(r.ok){ c.msg=''; toast('Welcome to the Group 2 Hub'); return; }
       c.msg=r.err==='nomatch'?'nomatch':r.err==='taken'?'taken':r.err==='net'?'The site couldn’t check right now. Check your connection and try again.':r.err; render(); };
-    const ask=async()=>{ try{ await FB.fs.doc('requests/'+S.email).set({email:S.email,name:c.name.trim().slice(0,90),post,note:(c.note||'').trim().slice(0,120),uid:FB.user.uid,created:new Date().toISOString()}); c.sent=true; render(); }catch(e){ toast('Couldn’t send the request. Try again.'); } };
-    return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Find yourself on the UMD'),
-      h('p',{class:'muted'},'Signed in as ',h('b',null,FB.user.email),'. Type your name and pick your job exactly as they are on the Group 2 UMD. If they match, you’re in.'),
+    const ask=async()=>{ try{ await FB.fs.doc('requests/'+S.email).set({email:S.email,name:c.name.trim().slice(0,90),post:'',note:(c.note||'').trim().slice(0,120),uid:FB.user.uid,created:new Date().toISOString()}); c.sent=true; render(); }catch(e){ toast('Couldn’t send the request. Try again.'); } };
+    return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Get into the Group 2 Hub'),
+      h('p',{class:'muted'},'Signed in as ',h('b',null,FB.user.email),'. Type the Group 2 access code and your first and last name exactly as they’re listed on your squadron’s UMD.'),
       c.sent?h('div',{class:'banner ok small'},'Request sent to the site admins. This page lets you in as soon as one approves it.'):
       h('div',{class:'stack',style:'gap:10px;max-width:340px;margin:0 auto;text-align:left'},
-        h('label',{class:'f'},'Your name (first and last)',h('input',{type:'text',autocomplete:'name',placeholder:'First Last',value:c.name,oninput:e=>{ c.name=e.target.value; },onkeydown:e=>{ if(e.key==='Enter') go(); }})),
-        h('label',{class:'f'},'Unit',h('select',{onchange:e=>{ c.unit=e.target.value; render(); }},[h('option',{value:''},'Pick your unit…'),...units.map(u=>h('option',{value:u,selected:c.unit===u},u===GROUP?'Group 2 staff':unitLabel(u)))])),
-        h('label',{class:'f'},'Job',h('select',{onchange:e=>{ c.pos=e.target.value; render(); }},[h('option',{value:''},'Pick your job…'),...posOpts.map(([k,l])=>h('option',{value:k,selected:c.pos===k},(k==='FS'?'First Sergeant':l)+(CMD.some(x=>x[0]===k)?'':(k==='FS'?'':' Division Chief'))))])),
-        c.msg==='nomatch'?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'No match on the UMD. '),'Check the spelling of your name as it appears on the UMD, and your unit and job. Still no luck? Send a request and a site admin will check it.',
+        h('label',{class:'f'},'Access code',h('input',{type:'text',autocomplete:'off',autocapitalize:'none',spellcheck:'false',placeholder:'From your squadron or Group',value:c.code,oninput:e=>{ c.code=e.target.value; },onkeydown:e=>{ if(e.key==='Enter') go(); }})),
+        h('label',{class:'f'},'Your first and last name',h('input',{type:'text',autocomplete:'name',placeholder:'First Last',value:c.name,oninput:e=>{ c.name=e.target.value; },onkeydown:e=>{ if(e.key==='Enter') go(); }})),
+        c.msg==='nomatch'?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'We couldn’t find you. '),'Type your first and last name exactly as listed on your squadron’s UMD (for example Elizabeth, not Libby), and check the access code. Still no luck? Ask a site admin to check.',
           h('div',{class:'row',style:'margin-top:6px'},h('button',{class:'btn sm',onclick:ask},'Ask an admin to let me in'))):
-        c.msg==='taken'?h('div',{class:'banner bad small',style:'margin:0'},h('b',null,'Someone already signed in with that name and job. '),'If that wasn’t you, ask a site admin: they can free the spot.',h('div',{class:'row',style:'margin-top:6px'},h('button',{class:'btn sm',onclick:ask},'Ask an admin'))):
+        c.msg==='taken'?h('div',{class:'banner bad small',style:'margin:0'},h('b',null,'Someone already signed in with that name. '),'If that wasn’t you, ask a site admin: they can free it.',h('div',{class:'row',style:'margin-top:6px'},h('button',{class:'btn sm',onclick:ask},'Ask an admin'))):
         c.msg?h('div',{class:'banner info small',style:'margin:0'},c.msg):null,
         h('button',{class:'btn pri',disabled:c.busy?true:null,onclick:go},c.busy?'Checking…':'Get access')),
       h('button',{class:'btn sm',style:'margin:12px auto 0',onclick:fbSignOut},'Use a different Google account')); }

@@ -21,6 +21,9 @@ service cloud.firestore {
     function L(f) { return me().get(f, []); }
     function isAdmin() { return isMember() && me().get('role', '') == 'admin'; }
     function groupCmd() { return 'G2' in L('cmdUnits'); }
+    // Permanent Party (job G2:PP): view only. Sees what Group sees (taskers and paperwork Group sent or that were sent up,
+    // everything at Group 2, including files published for them) and every strategic calendar. Writes nothing.
+    function isPP() { return 'G2:PP' in L('posts'); }
     // form cards: the Group chief of the division a card lives under, or Group command staff
     function canEditForms() { return isAdmin() || (isMember() && (groupCmd() || L('gDivs').size() > 0)); }
 
@@ -28,7 +31,7 @@ service cloud.firestore {
     // Group sees a squadron's taskers and paperwork only when Group sent them or the squadron sent them up (up == true)
     function seeItem(d) {
       return isMember() && (
-           ((groupCmd() || d.div in L('gDivs')) && (d.sq == 'ALL' || d.sq == 'G2' || d.up == true))
+           ((groupCmd() || isPP() || d.div in L('gDivs')) && (d.sq == 'ALL' || d.sq == 'G2' || d.up == true))
         || d.sq in L('cmdUnits')
         || (d.sq + ':' + d.div) in L('unitDivs')
         || (d.div == 'ALL' && d.sq in L('units'))
@@ -36,7 +39,8 @@ service cloud.firestore {
     }
     function seeCal(d) {
       return isMember() && (
-           d.sq in L('cmdUnits')
+           isPP()
+        || d.sq in L('cmdUnits')
         || (d.sq + ':' + d.div) in L('unitDivs')
         || (d.div == 'ALL' && d.sq in L('units'))
         || (d.up == true && (groupCmd() || d.div in L('gDivs')))
@@ -142,7 +146,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.11.27';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.01';
     }
     match /directory/{d} {
       allow read: if isMember();
@@ -150,9 +154,10 @@ service cloud.firestore {
     }
 
     // ---------- the access list: only site admins change it ----------
-    // ---------- getting access: sign in with Google, type your name, pick your job ----------
-    // Admins load the UMD into roster/{post__first-last} (one record per job holder, with that job's access fields).
-    // A person who types the same name and job opens exactly that record (no one can list the roster), copies its access
+    // ---------- getting access: sign in with Google, type the Group 2 access code and your name ----------
+    // Admins load the UMD into roster/{code__first-last} (one record per person, with all their jobs' access fields).
+    // The code is kept in secret/gate, which only admins can read, so only someone who knows it can open a record.
+    // A person who types the code and their name opens exactly that record (no one can list the roster), copies its access
     // fields onto their own members record and marks the record claimed by their Google email, in one batch.
     // A claimed record can't be claimed again; an admin frees it by removing the person.
     function rosterPath(slot) { return /databases/$(database)/documents/roster/$(slot); }
@@ -176,6 +181,9 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy', 'claimedAt'])
         && request.resource.data.claimedBy == em()
         && existsAfter(/databases/$(database)/documents/members/$(em())));
+    }
+    match /secret/{d} {
+      allow read, write: if isAdmin();
     }
     match /requests/{e} {
       allow read, delete: if isAdmin() || (signedIn() && e == em());
