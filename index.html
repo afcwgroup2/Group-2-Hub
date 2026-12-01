@@ -1478,7 +1478,7 @@ function adminHealth(){ const st=S.edit.health||(S.edit.health={});
 const divTabs=(m=ME())=>(seesAllAStaff(m)?DIVS():DIVS().filter(([c])=>m.gDivs.includes(c))).filter(([c])=>c!=='FS');
 const DIV_COLORS={A1:'#7A5AF8',A2:'#2F5FA8',A3:'#17975F',A46:'#C77C02',SE:'#B4486B',FS:'#C0392B'};
 const divColor=c=>({CC:'#14385C',COS:'#0E6E78',FS:'#C0392B',SEL:'#5B4B8A'})[c]||DIV_COLORS[c]||'#1497A3';
-function goTaskers(){ if(!isGroupStaff()){ S.sub.lane=sqLanes()[0]?laneKey(sqLanes()[0]):'over'; return go('home'); } if(taskersTabVisible()) return go('tasks'); const d=divTabs(); if(d.length) go('astaff'); else go('home'); }
+function goTaskers(){ if(!isGroupStaff()&&sqTaskerUnits().length) return go('tasks'); if(!isGroupStaff()){ S.sub.lane=sqLanes()[0]?laneKey(sqLanes()[0]):'over'; return go('home'); } if(taskersTabVisible()) return go('tasks'); const d=divTabs(); if(d.length) go('astaff'); else go('home'); }
 const canEditDiv=c=>S.isAdmin||isGroupCmd()||ME().gDivs.includes(c);
 const DIV_INFO_DEFAULT={
   FS:`# First Sergeant
@@ -2376,12 +2376,36 @@ function fswGroup(){ const [w,wp]=weekPicker('fsw_gw'); const sqs=SQS(); const r
 /* ================= TASKERS (Group command staff and the Group First Sergeant) =================
    Every active tasker in the audiences this person oversees, grouped by audience, with progress across CS11–CS20, and
    one form to post a tasker to one or more audiences at once. Who oversees what: taskAudiences() in core. */
-const taskersTabVisible=()=>gCodes().some(c=>CMD_CODES.includes(c)||c==='FS');
+const groupTaskersVisible=()=>gCodes().some(c=>CMD_CODES.includes(c)||c==='FS');
+// squadron Commanders and Chiefs of Staff: every tasker that reaches their squadron
+const sqTaskerUnits=(m=ME())=>[...new Set(m.posts.filter(p=>/^CS\d+:(CC|CoS)$/.test(p)).map(p=>p.split(':')[0]))];
+const taskersTabVisible=()=>groupTaskersVisible()||sqTaskerUnits().length>0;
+function sqTaskersView(){ const units=sqTaskerUnits(); const multi=units.length>1;
+  const [f,fSeg]=seg('stkv',[['open','Active'],['review','Submitted, waiting on Group'],['done','Done'],['all','All']],'open');
+  const pick=S.sub.stka||'any';
+  const rows=[]; for(const t of taskers()) for(const u of targetUnits(t)) if(units.includes(u)) rows.push({t,u,st:ackStatus(t,u)});
+  const isDone=r=>r.t.closed||r.st==='Accepted', isOpen=r=>!isDone(r)&&r.st!=='Done';
+  const all=rows.filter(r=>f==='all'?true:f==='done'?isDone(r):f==='review'?(!isDone(r)&&r.st==='Done'):isOpen(r));
+  const auds=[...new Set(rows.map(r=>r.t.div))];
+  const list=all.filter(r=>pick==='any'||r.t.div===pick).sort((a,b)=>(a.t.due||'9999').localeCompare(b.t.due||'9999'));
+  const act=rows.filter(isOpen), overdue=act.filter(r=>r.t.due&&daysTo(r.t.due)<0).length, week=act.filter(r=>r.t.due&&daysTo(r.t.due)>=0&&daysTo(r.t.due)<=7).length, ret=act.filter(r=>r.st==='Returned').length;
+  const posLabel=t=>({CC:'Commander',SEL:'SEL',COS:'Chief of Staff',FS:'First Sergeant',ALL:'Everyone'})[t.div]||divLabel(t.div);
+  return h('div',{class:'stack'},
+    head('Taskers',`Every tasker sent to ${units.map(unitLabel).join(' and ')}, for every position. Click one to see it or submit for the squadron.`),
+    h('div',{class:'kpis'},kpi(act.length,'Active taskers',()=>{ S.sub.stkv='open'; render(); }),kpi(week,'Due in 7 days',()=>{ S.sub.stkv='open'; render(); }),kpi(overdue,'Overdue',()=>{ S.sub.stkv='open'; render(); },overdue?'var(--coral)':null),kpi(ret,'Returned by Group',()=>{ S.sub.stkv='open'; render(); },ret?'var(--coral)':null)),
+    h('div',{class:'row'},fSeg,h('span',{class:'spacer'}),auds.length>1?h('select',{style:'width:auto','aria-label':'Position',onchange:e=>{ S.sub.stka=e.target.value; ls('sub',S.sub); render(); }},[['any','Every position'],...auds.map(a=>[a,a==='ALL'?'Everyone':posLabel({div:a})])].map(([v,l])=>h('option',{value:v,selected:pick===v},l))):null),
+    list.length?h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Tasker',...(multi?['Squadron']:[]),'For','Suspense','Status'].map(x=>h('th',null,x)))),
+      h('tbody',null,list.map(({t,u,st})=>h('tr',{class:'click',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},
+        h('td',null,h('b',null,t.title),h('div',{class:'small muted'},`From ${t.fromPost?postLabel(t.fromPost):t.fromName||'—'}${t.pocName?' · POC '+t.pocName:''}`)),
+        ...(multi?[h('td',null,u)]:[]),
+        h('td',{class:'small'},posLabel(t)),
+        h('td',null,dueChip(t.due,isDone({t,st}))),
+        h('td',null,t.closed?h('span',{class:'chip grey'},'Complete'):h('span',{class:'small'},stChip(st,t.due&&daysTo(t.due)<0),' ',ST_LABEL[st]))))))):emptyState(f==='open'?'No active taskers for your squadron.':'Nothing here.')); }
 const AUD_COLOR={CC:'#14385C',SEL:'#5B4B8A',FS:'#C0392B'};
 const audColor=c=>AUD_COLOR[c]||divColor(c);
 function taskProgress(t){ const units=targetUnits(t).filter(u=>u!==GROUP); const done=units.filter(u=>isDoneSt(ackStatus(t,u))).length;
   const review=units.filter(u=>ackStatus(t,u)==='Done').length; return {units,done,review}; }
-VIEWS.tasks=function(){ if(!taskersTabVisible()) return emptyState('For Group command staff.');
+VIEWS.tasks=function(){ if(!groupTaskersVisible()) return sqTaskerUnits().length?sqTaskersView():emptyState('For Group command staff, squadron Commanders and Chiefs of Staff.');
   const auds=taskAudiences(), gts=groupTargets(); const secs=[...auds,...(gts.length||taskers().some(t=>t.sq===GROUP&&myAckUnits(t).length)?['GROUP']:[])];
   const [f,fSeg]=seg('tkv',[['open','Active'],['review','Needs review'],['done','Closed / complete'],['all','All']],'open');
   const pick=S.sub.tka&&secs.includes(S.sub.tka)?S.sub.tka:'any';
