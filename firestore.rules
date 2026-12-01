@@ -146,41 +146,56 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.01';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.02';
     }
     match /directory/{d} {
       allow read: if isMember();
       allow write: if isAdmin();
     }
 
-    // ---------- the access list: only site admins change it ----------
-    // ---------- getting access: sign in with Google, type the Group 2 access code and your name ----------
-    // Admins load the UMD into roster/{code__first-last} (one record per person, with all their jobs' access fields).
-    // The code is kept in secret/gate, which only admins can read, so only someone who knows it can open a record.
-    // A person who types the code and their name opens exactly that record (no one can list the roster), copies its access
-    // fields onto their own members record and marks the record claimed by their Google email, in one batch.
-    // A claimed record can't be claimed again; an admin frees it by removing the person.
-    function rosterPath(slot) { return /databases/$(database)/documents/roster/$(slot); }
-    function selfClaim() {
+    // ---------- getting access: Google sign-in + the Group 2 access code + name, unit and job from a dropdown ----------
+    // No approval. The code exists as gate/{code} (admins create it; no one can list it), so a person must know it.
+    // Their access record must hold exactly one job and exactly the access fields that job gives (the site's derive()).
+    // Each squadron or Group job has one holder (A3 two): the claim also creates jobs/{post} (or jobs/{post}#2), which must not
+    // exist yet. Permanent Party (G2:PP) is view only and has no limit. Admins see and fix everything in Admin › UMD.
+    function jobPath(slot) { return /databases/$(database)/documents/jobs/$(slot); }
+    function selfJoin() {
       let d = request.resource.data;
-      let r = get(rosterPath(d.slot)).data;
-      return d.keys().hasOnly(['name', 'role', 'posts', 'cmdUnits', 'unitDivs', 'divs', 'units', 'gDivs', 'slot', 'claimedAt'])
-        && d.role == 'member' && d.name == r.name && d.posts == r.posts && d.cmdUnits == r.cmdUnits && d.unitDivs == r.unitDivs
-        && d.divs == r.divs && d.units == r.units && d.gDivs == r.gDivs
-        && r.claimedBy == '' && getAfter(rosterPath(d.slot)).data.claimedBy == em();
+      let post = d.posts[0];
+      let u = post.split(':')[0];
+      let c = post.split(':')[1];
+      let cmd = c in ['CC', 'CD', 'CoS', 'SEL', 'EX', 'SUPT'];
+      let pp = c == 'PP';
+      return d.keys().hasOnly(['name', 'role', 'posts', 'cmdUnits', 'unitDivs', 'divs', 'units', 'gDivs', 'slot', 'gate', 'claimedAt'])
+        && d.role == 'member' && d.name is string && d.name.size() > 2 && d.name.size() < 100
+        && d.posts is list && d.posts.size() == 1 && post.matches('(G2|CS[0-9]{2}):[A-Za-z0-9]+')
+        && d.gate is string && d.gate.size() > 0 && exists(/databases/$(database)/documents/gate/$(d.gate))
+        && ((pp && u == 'G2' && d.cmdUnits == [] && d.unitDivs == [] && d.divs == [] && d.units == [] && d.gDivs == [] && d.slot == '')
+          || (cmd && d.cmdUnits == [u] && d.unitDivs == [] && d.divs == [] && d.units == [u] && d.gDivs == [])
+          || (!pp && !cmd && c in ['A1', 'A2', 'A3', 'A46', 'SE', 'FS'] && d.cmdUnits == [] && d.unitDivs == [post] && d.divs == [c] && d.units == [u]
+              && ((u == 'G2' && d.gDivs == [c]) || (u != 'G2' && d.gDivs == []))))
+        && (pp || ((d.slot == post || d.slot == post + '#2') && !exists(jobPath(d.slot)) && getAfter(jobPath(d.slot)).data.by == em()));
     }
     match /members/{e} {
       allow read: if isAdmin() || (signedIn() && e == em());
-      allow create: if isAdmin() || (signedIn() && e == em() && selfClaim());
+      allow create: if isAdmin() || (signedIn() && e == em() && selfJoin());
       allow update, delete: if isAdmin();
     }
-    match /roster/{slot} {
+    match /jobs/{slot} {
       allow get: if signedIn();
-      allow list, create, delete: if isAdmin();
-      allow update: if isAdmin() || (signedIn() && resource.data.claimedBy == ''
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['claimedBy', 'claimedAt'])
-        && request.resource.data.claimedBy == em()
-        && existsAfter(/databases/$(database)/documents/members/$(em())));
+      allow list, update, delete: if isAdmin();
+      allow create: if isAdmin() || (signedIn() && request.resource.data.keys().hasOnly(['by', 'post', 'name', 'at'])
+        && request.resource.data.by == em()
+        && (slot == request.resource.data.post || slot == request.resource.data.post + '#2')
+        && getAfter(mePath()).data.posts == [request.resource.data.post] && getAfter(mePath()).data.slot == slot);
+    }
+    match /gate/{c} {
+      allow get: if signedIn();
+      allow create, update, delete: if isAdmin();
+    }
+    // the retired uploaded-UMD roster: admins only
+    match /roster/{slot} {
+      allow read, write: if isAdmin();
     }
     match /secret/{d} {
       allow read, write: if isAdmin();
@@ -193,7 +208,7 @@ service cloud.firestore {
 
     // ---------- restoring a backup: a site admin can put back any record ----------
     match /{c}/{d} {
-      allow write: if isAdmin() && c in ['items', 'cal', 'acks', 'config', 'directory', 'members', 'roster'];
+      allow write: if isAdmin() && c in ['items', 'cal', 'acks', 'config', 'directory', 'members', 'roster', 'jobs'];
     }
 
     // anything not listed above is closed
