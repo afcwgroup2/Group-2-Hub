@@ -156,6 +156,7 @@ details.box summary{cursor:pointer;font-weight:700}
 .ev{all:unset;cursor:pointer;display:block;border-radius:5px;padding:1px 5px;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--sky-soft);color:var(--ink)}
 .ev.k-Training{background:var(--mint-soft)} .ev.k-Deadline{background:var(--coral-soft)} .ev.k-Silver{background:var(--grape-soft)} .ev.k-Plan{background:var(--sun-soft)}
 .ev.shared::after{content:" ⇧";color:var(--muted)}
+.cal .d .lday{float:right;font-size:10.5px;font-weight:700;color:var(--muted);letter-spacing:.3px}
 .ev.k-Acad{background:#ECEEF1;color:#3F4A55;border-left:3px solid #8A96A3;font-weight:500}
 @media (max-width:640px){.cal .d{min-height:62px;font-size:10px}.ev{font-size:10px}.mast .who{display:none}}
 /* builder */
@@ -359,11 +360,11 @@ const taskDivs=(u,m=ME())=>u===GROUP?groupTargets(m).map(c=>[c,groupLabel(c)]):t
 const canManageTask=t=>t.own===S.uid||(t.sq===GROUP?groupTargets().includes(t.div):taskAudiences().includes(t.div));
 // the units a person can write into, and the divisions they can pick for a unit
 function writeUnits(m=ME()){ const all=['ALL',...UNITS()]; return all.filter(u=>DIVS().some(([c])=>canWrite(u,c,m))||canWrite(u,'ALL',m)); }
-function writeDivs(u,m=ME()){ return [['ALL','All divisions'],['CC','Command staff only'],...DIVS()].filter(([c])=>canWrite(u,c,m)); }
+function writeDivs(u,m=ME()){ return [['ALL','All divisions'],['CC','Command staff only'],...DIVS()].filter(([c])=>canWrite(u,c,m)||isPP(m)); }
 // units whose calendar this person can open
-function calUnits(m=ME()){ if(isGroupCmd(m)) return UNITS(); const set=new Set(m.units); if(m.gDivs.length) SQS().forEach(u=>set.add(u)); return UNITS().filter(u=>set.has(u)); }
+function calUnits(m=ME()){ if(isGroupCmd(m)||isPP(m)) return UNITS(); const set=new Set(m.units); if(m.gDivs.length) SQS().forEach(u=>set.add(u)); return UNITS().filter(u=>set.has(u)); }
 function scopeChips(m=ME()){ const out=[];
-  if(isPP(m)) out.push(['Permanent Party: view only','sky']);
+  if(isPP(m)) out.push(['Permanent Party: view only, plus the calendar','sky']);
   if(isGroupCmd(m)) out.push(['Group 2 and every squadron: everything','sun']);
   m.gDivs.forEach(c=>out.push([`${divLabel(c)} across Squadrons 11–20`,'sky']));
   m.cmdUnits.filter(u=>u!==GROUP).forEach(u=>out.push([`${u}: everything`,'grape']));
@@ -758,10 +759,10 @@ const ACAD=[
  ['2026-12-05','2026-12-06',"Dean’s Weekend"],['2026-12-11','',"Dean’s Study Day"],['2026-12-12','','Finals 1, 2 & 3'],['2026-12-14','','Finals 4, 5 & 6'],
  ['2026-12-15','','Finals 7, 8 & 9'],['2026-12-16','','Finals 10, 11 & 12'],['2026-12-17','2027-01-02','Winter Break'],['2026-12-21','','Grades due'],
  ['2027-01-01','',"Holiday: New Year’s Day"],['2027-01-03','','Cadet Wing returns 1900'],['2027-01-04','2027-01-05','Transition'],['2027-01-06','','Spring classes begin (M1)'],
- ['2027-01-08','','Modified SoC: afternoon sections 1 hr early'],['2027-01-09','','Silver Training Weekend'],['2027-01-18','','Holiday: MLK Day (no classes)'],
- ['2027-01-23','','Silver Training Weekend'],['2027-02-06','','Silver Training Weekend'],['2027-02-15','',"Holiday: Presidents’ Day (no classes)"],
+ ['2027-01-08','','Modified SoC: afternoon sections 1 hr early'],['2027-01-18','','Holiday: MLK Day (no classes)'],
+ ['2027-02-15','',"Holiday: Presidents’ Day (no classes)"],
  ['2027-02-18','2027-02-19','NCLS (no classes Fri)'],['2027-03-08','','Grades due'],['2027-03-12','','Modified SoC: afternoon sections 1 hr early'],
- ['2027-03-13','','Silver Training Weekend'],['2027-03-19','','Spring Break begins LMD'],['2027-03-20','2027-03-27','Spring Break'],['2027-03-28','','Cadet Wing returns 1900'],
+ ['2027-03-19','','Spring Break begins LMD'],['2027-03-20','2027-03-27','Spring Break'],['2027-03-28','','Cadet Wing returns 1900'],
  ['2027-04-08','','Modified SoC: afternoon sections 1 hr early'],['2027-04-08','2027-04-09','DSAT'],['2027-04-12','2027-04-13','DSAT'],['2027-04-09','',"Commandant’s Training Day (no classes)"],
  ['2027-04-21','','Crucible begins after classes (modified SoC)'],['2027-04-22','2027-04-24','Crucible (no classes Thu–Fri)'],['2027-04-24','','Silver Training Weekend'],
  ['2027-05-07','','Modified SoC: afternoon sections 1 hr early'],['2027-05-15','2027-05-16',"Dean’s Weekend"],['2027-05-17','','Finals 1, 2 & 3'],['2027-05-18','','Finals 4, 5 & 6'],
@@ -770,12 +771,27 @@ const ACAD=[
  ['2027-06-05','','1st Summer Period begins'],['2027-06-19','','Holiday: Juneteenth'],['2027-06-26','','2nd Summer Period begins'],['2027-06-30','','Class of 2031 enters (BCT-1)'],
  ['2027-07-04','','Holiday: July 4th'],['2027-07-17','','3rd Summer Period begins'],['2027-08-06','','BCT ends'],['2027-08-07','','Cadet Wing returns 1900'],
  ['2027-08-09','','Convocation'],['2027-08-11','','Fall classes begin (M1)']
-].map(([start,end,title],i)=>({id:'acad'+i,_base:true,title,start,end:end||'',kind:'Academic',sq:GROUP,div:'ALL',pub:true,up:false}));
+].map(([start,end,title],i)=>({id:'acad'+i,_base:'acad',title,start,end:end||'',kind:'Academic',sq:GROUP,div:'ALL',pub:true,up:false}));
+// M-day / T-day lesson labels from the same calendar
+const ACAD_DAYS=(()=>{ const m={}; const put=(pairs)=>pairs.trim().split(/\s+/).forEach(x=>{ const [d,l]=x.split('='); m[d]=l; });
+  put(`2026-12-01=M38 2026-12-02=T38 2026-12-03=M39 2026-12-04=T39 2026-12-07=M40 2026-12-08=T40 2026-12-09=M41 2026-12-10=T41
+  2027-01-06=M1 2027-01-07=T1 2027-01-08=M2 2027-01-11=T2 2027-01-12=M3 2027-01-13=T3 2027-01-14=M4 2027-01-15=T4
+  2027-01-19=M5 2027-01-20=T5 2027-01-21=M6 2027-01-22=T6 2027-01-25=M7 2027-01-26=T7 2027-01-27=M8 2027-01-28=T8 2027-01-29=M9
+  2027-02-01=T9 2027-02-02=M10 2027-02-03=T10 2027-02-04=M11 2027-02-05=T11 2027-02-08=M12 2027-02-09=T12 2027-02-10=M13 2027-02-11=T13 2027-02-12=M14
+  2027-02-16=T14 2027-02-17=M15 2027-02-18=T15 2027-02-22=M16 2027-02-23=T16 2027-02-24=M17 2027-02-25=T17 2027-02-26=M18
+  2027-03-01=T18 2027-03-02=M19 2027-03-03=T19 2027-03-04=M20 2027-03-05=T20 2027-03-08=M21 2027-03-09=T21 2027-03-10=M22 2027-03-11=T22 2027-03-12=M23
+  2027-03-15=T23 2027-03-16=M24 2027-03-17=T24 2027-03-18=M25 2027-03-19=T25 2027-03-29=M26 2027-03-30=T26 2027-03-31=M27
+  2027-04-01=T27 2027-04-02=M28 2027-04-05=T28 2027-04-06=M29 2027-04-07=T29 2027-04-08=M30 2027-04-12=T30 2027-04-13=M31 2027-04-14=T31 2027-04-15=M32 2027-04-16=T32
+  2027-04-19=M33 2027-04-20=T33 2027-04-21=M34 2027-04-26=T34 2027-04-27=M35 2027-04-28=T35 2027-04-29=M36 2027-04-30=T36
+  2027-05-03=M37 2027-05-04=T37 2027-05-05=M38 2027-05-06=T38 2027-05-07=M39 2027-05-10=T39 2027-05-11=M40 2027-05-12=T40 2027-05-13=M41 2027-05-14=T41`); return m; })();
+// CG2/A3 training deadlines (Silver Training Weekends, CONOP suspenses, plan due dates) from the A3 timeline Group A3 keeps
+const trainOn=()=>S.sub.calt!=='off';
+function trainingDates(){ return (a3plan().timeline||[]).filter(t=>t&&t.date).map((t,i)=>({id:'a3tl'+i,_base:'a3',title:t.title,detail:t.detail||'',start:t.date,end:t.end||'',kind:/^Silver Training Weekend/.test(t.title)?'Silver Weekend':/K-Test|Phase/.test(t.title)?'Training plan':'Deadline',sq:GROUP,div:'A3',pub:true,up:false})); }
 const acadOn=()=>S.sub.cala!=='off';
 function defaultCalUnit(){ const m=ME(); const own=m.units.find(u=>u!==GROUP); return own||(calUnits().includes(GROUP)?GROUP:calUnits()[0]||GROUP); }
 function eventsFor(unit){ const all=[...S.cal.values()];
   if(unit===SHARED) return all.filter(e=>e.up&&e.sq!==GROUP);
-  return all.filter(e=>e.sq===unit||(e.pub&&e.sq===GROUP&&unit!==GROUP)).concat(acadOn()?ACAD:[]); }
+  return all.filter(e=>e.sq===unit||(e.pub&&e.sq===GROUP&&unit!==GROUP)).concat(acadOn()?ACAD:[],trainOn()?trainingDates():[]); }
 VIEWS.cal=function(){
   const units=calUnits(); const groupish=isGroupCmd()||ME().gDivs.length>0;
   const opts=[...units.map(u=>[u,unitLabel(u)]),...(groupish?[[SHARED,'Shared with Group (all squadrons)']]:[])];
@@ -783,7 +799,7 @@ VIEWS.cal=function(){
   const [view,vSeg]=seg('calv',[['month','Month'],['list','List']],'month');
   const divF=S.sub.cald||'any';
   let evs=eventsFor(unit); if(divF!=='any') evs=evs.filter(e=>e.div===divF||e.div==='ALL');
-  const canAdd=unit!==SHARED&&(canWrite(unit,'ALL')||DIVS().some(([c])=>canWrite(unit,c)));
+  const canAdd=unit!==SHARED&&(isPP()||canWrite(unit,'ALL')||DIVS().some(([c])=>canWrite(unit,c)));
   const ym=S.sub.calm||today().slice(0,7);
   const shiftM=n=>{ const [y,m]=ym.split('-').map(Number); const d=new Date(y,m-1+n,1); S.sub.calm=d.getFullYear()+'-'+pad(d.getMonth()+1); render(); };
   const lede=unit===SHARED?'Entries squadrons chose to share with Group, plus training plans sent up. Group never sees a squadron’s full calendar.':
@@ -792,9 +808,10 @@ VIEWS.cal=function(){
   return h('div',{class:'stack'},
     head('Strategic Calendar',lede,canAdd?h('button',{class:'btn pri',onclick:()=>openDialog(()=>eventForm(null,unit))},'+ Add to calendar'):null),
     h('div',{class:'row'},
-      h('select',{style:'width:auto;font-weight:700','aria-label':'Calendar',onchange:e=>{ S.sub.calu=e.target.value; ls('sub',S.sub); render(); }},opts.map(([v,l])=>h('option',{value:v,selected:v===unit},l))),
+      h('span',{class:'small muted',style:'font-weight:700'},'Calendar'),h('select',{style:'width:auto;font-weight:700','aria-label':'Calendar',onchange:e=>{ S.sub.calu=e.target.value; ls('sub',S.sub); render(); }},opts.map(([v,l])=>h('option',{value:v,selected:v===unit},l))),
       vSeg,h('span',{class:'spacer'}),
       unit===SHARED?null:h('label',{class:'chip'+(acadOn()?' on':''),style:'cursor:pointer',title:'USAFA AY 2026–27 academic calendar'},h('input',{type:'checkbox',checked:acadOn(),onchange:e=>{ S.sub.cala=e.target.checked?'on':'off'; ls('sub',S.sub); render(); }}),' Academic calendar'),
+      unit===SHARED?null:h('label',{class:'chip',style:'cursor:pointer',title:'CG2/A3 training deadlines and Silver Training Weekends'},h('input',{type:'checkbox',checked:trainOn(),onchange:e=>{ S.sub.calt=e.target.checked?'on':'off'; ls('sub',S.sub); render(); }}),' Training deadlines'),
       h('select',{style:'width:auto','aria-label':'Division',onchange:e=>{ S.sub.cald=e.target.value; render(); }},[['any','Every division'],...DIVS()].map(([v,l])=>h('option',{value:v,selected:divF===v},l)))),
     view==='month'?monthGrid(ym,evs,shiftM):eventList(evs),
     h('div',{class:'small muted row'},'Colors: ',h('span',{class:'ev k-Training',style:'display:inline-block'},'Training'),h('span',{class:'ev',style:'display:inline-block'},'Event'),h('span',{class:'ev k-Deadline',style:'display:inline-block'},'Deadline'),h('span',{class:'ev k-Silver',style:'display:inline-block'},'Silver Weekend'),h('span',{class:'ev k-Plan',style:'display:inline-block'},'Training plan'),h('span',{class:'ev k-Acad',style:'display:inline-block'},'Academic calendar'),' ⇧ = shared with Group'));
@@ -804,14 +821,15 @@ function monthGrid(ym,evs,shiftM){ const [y,m]=ym.split('-').map(Number); const 
   const on=s=>evs.filter(e=>s>=e.start&&s<=(e.end||e.start)).sort((a,b)=>(a.time||'').localeCompare(b.time||''));
   return h('div',{class:'panel'},h('div',{class:'row',style:'margin-bottom:8px'},h('button',{class:'btn sm',onclick:()=>shiftM(-1)},'‹'),h('h3',{style:'margin:0;min-width:180px;text-align:center'},`${MONTHS[m-1]} ${y}`),h('button',{class:'btn sm',onclick:()=>shiftM(1)},'›'),h('button',{class:'btn sm',onclick:()=>{ S.sub.calm=today().slice(0,7); render(); }},'Today')),
     h('div',{class:'cal'},['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=>h('div',{class:'dn'},d)),
-      cells.map(d=>{ const s=iso(d); return h('div',{class:'d'+(d.getMonth()!==m-1?' out':'')+(s===today()?' today':'')},h('span',{class:'n'},d.getDate()),
+      cells.map(d=>{ const s=iso(d); return h('div',{class:'d'+(d.getMonth()!==m-1?' out':'')+(s===today()?' today':'')},h('span',{class:'n'},d.getDate()),acadOn()&&ACAD_DAYS[s]?h('span',{class:'lday'},ACAD_DAYS[s]):null,
         on(s).map(e=>h('button',{class:'ev '+kindCls(e.kind)+(e.up&&e.sq!==GROUP?' shared':''),title:`${e.title} · ${unitLabel(e.sq)} · ${divLabel(e.div)}`,onclick:()=>openEvent(e)},(S.sub.calu===SHARED?e.sq+' · ':'')+(e.time?e.time+' ':'')+e.title))); }))); }
 function eventList(evs){ const t=today(); const up=evs.filter(e=>(e.end||e.start)>=t).sort((a,b)=>a.start.localeCompare(b.start)); const past=evs.filter(e=>(e.end||e.start)<t).sort((a,b)=>b.start.localeCompare(a.start)).slice(0,20);
   const tbl=l=>h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Date','What','Unit','Division','Type',''].map(x=>h('th',null,x)))),
-    h('tbody',null,l.map(e=>h('tr',{class:'click',onclick:()=>openEvent(e)},h('td',{class:'mono small'},fmtShort(e.start)+(e.end&&e.end!==e.start?' – '+fmtShort(e.end):'')),h('td',null,h('b',null,e.title),e.file?' 📎':''),h('td',null,e._base?'USAFA':unitLabel(e.sq)),h('td',null,e._base?'—':divLabel(e.div)),h('td',null,e.kind||'Event'),h('td',null,e._base?h('span',{class:'chip grey'},'Academic calendar'):e.up&&e.sq!==GROUP?h('span',{class:'chip sky'},'Shared'):e.pub?h('span',{class:'chip sun'},'Group-wide'):null))))));
+    h('tbody',null,l.map(e=>h('tr',{class:'click',onclick:()=>openEvent(e)},h('td',{class:'mono small'},fmtShort(e.start)+(e.end&&e.end!==e.start?' – '+fmtShort(e.end):'')),h('td',null,h('b',null,e.title),e.file?' 📎':''),h('td',null,e._base==='acad'?'USAFA':unitLabel(e.sq)),h('td',null,e._base==='acad'?'—':divLabel(e.div)),h('td',null,e.kind||'Event'),h('td',null,e._base?h('span',{class:'chip grey'},e._base==='a3'?'CG2/A3 timeline':'Academic calendar'):e.up&&e.sq!==GROUP?h('span',{class:'chip sky'},'Shared'):e.pub?h('span',{class:'chip sun'},'Group-wide'):null))))));
   return h('div',{class:'stack'},up.length?tbl(up):emptyState('Nothing coming up on this calendar.'),past.length?h('details',{class:'box'},h('summary',null,'Past entries'),h('div',{style:'margin-top:8px'},tbl(past))):null); }
-function openEvent(e){ if(e._base) return openDialog(()=>h('div',{class:'stack'},h('div',{class:'small muted'},'USAFA AY 2026–27 academic calendar'),h('h3',{style:'margin:2px 0'},e.title),
-    h('div',{class:'mono'},fmtDate(e.start)+(e.end&&e.end!==e.start?' – '+fmtDate(e.end):'')),h('p',{class:'small muted',style:'margin:0'},'Part of the built-in baseline (approved 7 Jan 2026). Turn it off with the Academic calendar switch above the calendar.')));
+function openEvent(e){ if(e._base) return openDialog(()=>h('div',{class:'stack'},h('div',{class:'small muted'},e._base==='a3'?'CG2/A3 training timeline':'USAFA AY 2026–27 academic calendar'),h('h3',{style:'margin:2px 0'},e.title),
+    h('div',{class:'mono'},fmtDate(e.start)+(e.end&&e.end!==e.start?' – '+fmtDate(e.end):'')),e.detail?h('p',{style:'margin:0'},e.detail):null,
+    h('p',{class:'small muted',style:'margin:0'},e._base==='a3'?'From the A3 training timeline (Group A3 keeps it current in the A3 lane › Guidance). Turn these off with the Training deadlines switch.':'Part of the built-in baseline (approved 7 Jan 2026). Turn it off with the Academic calendar switch above the calendar.')));
   openDialog(()=>{ const ed=canWrite(e.sq,e.div)||e.own===S.uid; const paper=e.paperId?S.items.get(e.paperId):null;
   return h('div',{class:'stack'},h('div',null,h('div',{class:'small muted'},`${unitLabel(e.sq)} · ${divLabel(e.div)} · ${e.kind||'Event'}`),h('h3',{style:'margin:2px 0'},e.title),
       h('div',{class:'mono'},fmtDate(e.start)+(e.end&&e.end!==e.start?' – '+fmtDate(e.end):'')+(e.time?' · '+e.time:''))),
@@ -823,7 +841,7 @@ function openEvent(e){ if(e._base) return openDialog(()=>h('div',{class:'stack'}
     ed?h('div',{class:'row'},h('span',{class:'spacer'}),confirmBtn('Delete',async()=>{ await delRec('cal',e.id); if(e.file) await deleteFile(e.file); closeDialog(); toast('Removed'); }),h('button',{class:'btn pri',onclick:()=>{ S.edit.ev=null; openDialog(()=>eventForm(e,e.sq)); }},'Edit')):null); }); }
 function eventForm(old,unit,preset){
   const st=S.edit.ev&&S.edit.ev._for===(old?old.id:'new:'+unit)?S.edit.ev:(S.edit.ev=old?{...old,_for:old.id}:{_for:'new:'+unit,title:'',start:today(),end:'',time:'',sq:unit,div:'ALL',kind:'Event',notes:'',link:'',up:false,pub:false,sendUp:false,...(preset||{})});
-  const units=calUnits().filter(u=>DIVS().some(([c])=>canWrite(u,c))||canWrite(u,'ALL')); if(!units.includes(st.sq)) st.sq=units[0];
+  const units=calUnits().filter(u=>isPP()||DIVS().some(([c])=>canWrite(u,c))||canWrite(u,'ALL')); if(!units.includes(st.sq)) st.sq=units[0];
   const divs=writeDivs(st.sq); if(!divs.some(d=>d[0]===st.div)) st.div=(divs[0]||['ALL'])[0];
   const isG=st.sq===GROUP; const planKind=/Training plan|Silver Weekend/.test(st.kind);
   const save=async()=>{ if(!st.title.trim()) return toast('Add a title.'); if(!st.start) return toast('Pick a date.'); if(st.end&&st.end<st.start) return toast('The end date is before the start.');
@@ -1465,7 +1483,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.12.02';
+const SITE_VERSION='2026.12.03';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }

@@ -22,7 +22,7 @@ service cloud.firestore {
     function isAdmin() { return isMember() && me().get('role', '') == 'admin'; }
     function groupCmd() { return 'G2' in L('cmdUnits'); }
     // Permanent Party (job G2:PP): view only. Sees what Group sees (taskers and paperwork Group sent or that were sent up,
-    // everything at Group 2, including files published for them) and every strategic calendar. Writes nothing.
+    // everything at Group 2, including files published for them) and every strategic calendar. Writes only calendar entries.
     function isPP() { return 'G2:PP' in L('posts'); }
     // form cards: the Group chief of the division a card lives under, or Group command staff
     function canEditForms() { return isAdmin() || (isMember() && (groupCmd() || L('gDivs').size() > 0)); }
@@ -103,7 +103,8 @@ service cloud.firestore {
     function calFlagsOK() { return (nd().pub == false || nd().sq == 'G2') && (nd().up == false || nd().sq != 'G2') && nd().sq != 'ALL'; }
     match /cal/{id} {
       allow read: if isAdmin() || seeCal(resource.data);
-      allow create: if wellFormed() && iCreate() && calFlagsOK() && canWrite(nd().sq, nd().div);
+      // Permanent Party may add entries to any calendar (and edit or delete their own)
+      allow create: if wellFormed() && iCreate() && calFlagsOK() && (canWrite(nd().sq, nd().div) || isPP());
       allow update: if wellFormed() && sameHome() && calFlagsOK() && mineOrWriter();
       allow delete: if isAdmin() || mineOrWriter();
     }
@@ -114,7 +115,7 @@ service cloud.firestore {
       return isMember() && nd().own == request.auth.uid && nd().by == request.auth.uid
         && nd().keys().hasOnly(['sq', 'div', 'c', 'up', 'pub', 'by', 'own', 'at', extra])
         && nd().c in ['item', 'cal', 'lib'] && nd().up is bool && nd().pub is bool
-        && (nd().c == 'lib' ? canEditForms() : (canWrite(nd().sq, nd().div) || (nd().c == 'item' && nd().div in L('gDivs'))));
+        && (nd().c == 'lib' ? canEditForms() : (canWrite(nd().sq, nd().div) || (nd().c == 'item' && nd().div in L('gDivs')) || (nd().c == 'cal' && isPP())));
     }
     match /files/{id} {
       allow read: if isAdmin() || seeFile(resource.data);
@@ -146,7 +147,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.02';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.03';
     }
     match /directory/{d} {
       allow read: if isMember();
