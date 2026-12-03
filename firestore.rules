@@ -28,10 +28,11 @@ service cloud.firestore {
     function canEditForms() { return isAdmin() || (isMember() && (groupCmd() || L('gDivs').size() > 0)); }
 
     // ---------- visibility (the site's canSeeItem / canSeeCal / canWrite do exactly the same) ----------
-    // Group sees a squadron's taskers and paperwork only when Group sent them or the squadron sent them up (up == true)
+    // Group sees a squadron's taskers and paperwork only when Group sent them or the squadron sent them up (up == true).
+    // Group A4/6 also follows A3 (the 34 TRSS Request CONOPs ride on the A3 training taskers).
     function seeItem(d) {
       return isMember() && (
-           ((groupCmd() || isPP() || d.div in L('gDivs')) && (d.sq == 'ALL' || d.sq == 'G2' || d.up == true))
+           ((groupCmd() || isPP() || d.div in L('gDivs') || (d.div == 'A3' && 'A46' in L('gDivs'))) && (d.sq == 'ALL' || d.sq == 'G2' || d.up == true))
         || d.sq in L('cmdUnits')
         || (d.sq + ':' + d.div) in L('unitDivs')
         || (d.div == 'ALL' && d.sq in L('units'))
@@ -147,7 +148,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.03';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.04';
     }
     match /directory/{d} {
       allow read: if isMember();
