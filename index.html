@@ -2698,7 +2698,15 @@ function pwProblem(pw,email){ pw=String(pw||''); const low=pw.toLowerCase().repl
   if(/^(.)\1+$/.test(pw)) return 'Don’t repeat one character.';
   if(COMMON_PW.some(w=>low.includes(w)&&low.length-w.length<6)) return 'That’s built on a common word. Add more of your own words.'; return ''; }
 const emailOK=e=>/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test((e||'').trim());
-async function fbGoogle(){ const p=new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'}); try{ await FB.auth.signInWithPopup(p); }catch(e){ if(/popup/.test(e.code||'')) await FB.auth.signInWithRedirect(p); else toast(authMsg(e)); } }
+/* Google sign-in. The pop-up is the reliable way; a full-page redirect fails silently in browsers that block cross-site storage
+   (Safari, Edge strict tracking prevention, Teams' built-in browser), which sends people back to this screen in a loop.
+   So: try the pop-up; if it's blocked, explain instead of redirecting. Redirect stays available as a last resort. */
+const inAppBrowser=()=>/Teams\/|Electron|; ?wv\)|FBAN|FBAV|Instagram|LinkedInApp|GSA\//i.test(navigator.userAgent||'');
+async function fbGoogle(useRedirect){ const p=new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'}); FB.authErr='';
+  if(useRedirect){ ls('redirTry',Date.now()); return FB.auth.signInWithRedirect(p); }
+  try{ await FB.auth.signInWithPopup(p); }
+  catch(e){ const c=e.code||''; if(c==='auth/popup-closed-by-user'||c==='auth/cancelled-popup-request') return;
+    FB.authErr=/popup-blocked|operation-not-supported|web-storage-unsupported/.test(c)?'popup':authMsg(e); render(); } }
 async function fbSignOut(){ try{ Object.keys(localStorage).filter(k=>/^g2:(builder)/.test(k)).forEach(k=>localStorage.removeItem(k)); }catch(e){}
   if(S.demo){ location.href=location.pathname; return; }
   try{ await FB.auth.signOut(); }catch(e){} try{ await FB.fs.terminate(); await FB.fs.clearPersistence(); }catch(e){} location.hash=''; location.reload(); }
@@ -2734,6 +2742,10 @@ function signInPanel(){
   return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Group 2 leadership'),
     h('p',{class:'muted'},'Sign in with a Google account (a personal Gmail works). The first time, you’ll type your name and pick your job; if they match the Group 2 UMD you’re in. No confirmation email.'),
     ls('idleOut')?h('div',{class:'banner info small',style:'max-width:340px;margin:0 auto 10px'},'You were signed out after a while with no activity. Sign in again.'):null,
+    inAppBrowser()?h('div',{class:'banner warn small',style:'max-width:380px;margin:0 auto 10px;text-align:left'},h('b',null,'Open this in Chrome or Edge. '),'Sign-in doesn’t work inside Teams or another app’s built-in browser. Copy the link and paste it into Chrome or Edge.'):null,
+    FB.authErr==='popup'?h('div',{class:'banner warn small',style:'max-width:380px;margin:0 auto 10px;text-align:left'},h('b',null,'Your browser blocked the Google sign-in window. '),'Allow pop-ups for this site (the icon at the right end of the address bar), then click Sign in with Google again. If you opened this from Teams, paste the link into Chrome or Edge instead.',h('div',{style:'margin-top:6px'},h('button',{class:'btn sm',onclick:()=>fbGoogle(true)},'Try signing in without a pop-up'))):
+    FB.authErr==='redirect'?h('div',{class:'banner bad small',style:'max-width:380px;margin:0 auto 10px;text-align:left'},h('b',null,'This browser blocked the sign-in. '),'Use Chrome or Edge (not Safari, a private window, or the browser inside Teams), allow pop-ups for this site, and click Sign in with Google. On a government computer, try a personal device.'):
+    FB.authErr?h('div',{class:'banner bad small',style:'max-width:380px;margin:0 auto 10px'},FB.authErr):null,
     h('button',{class:'btn pri',style:'margin:0 auto;display:flex;gap:8px;align-items:center',onclick:()=>{ ls('idleOut',0); fbGoogle(); }},h('span',{style:'font-weight:700'},'G'),'Sign in with Google'),
     h('p',{class:'small muted',style:'margin-top:14px'},'Use the same Google account every time: the site remembers you by it.'),
     OFFICIAL_HOST&&location.hostname!==OFFICIAL_HOST&&!/^(localhost|127\.0\.0\.1)$/.test(location.hostname)?h('div',{class:'banner bad small',style:'margin-top:12px'},h('b',null,'Careful: '),`this isn’t the official address (${OFFICIAL_HOST}). Don’t sign in here.`):null);
@@ -2745,7 +2757,8 @@ async function boot(){
   if(!firebase.apps.length) firebase.initializeApp(window.FIREBASE_CONFIG);
   FB.auth=firebase.auth(); FB.fs=firebase.firestore();
   try{ await FB.fs.enablePersistence({synchronizeTabs:true}); }catch(e){}
-  try{ await FB.auth.getRedirectResult(); }catch(e){}
+  try{ const r=await FB.auth.getRedirectResult(); if(!r.user&&ls('redirTry')&&Date.now()-ls('redirTry')<5*60*1000) FB.authErr='redirect'; }catch(e){ FB.authErr=ls('redirTry')?'redirect':authMsg(e); }
+  ls('redirTry',0);
   let memberUnsub=null;
   FB.auth.onAuthStateChanged(async user=>{
     FB.user=user; if(memberUnsub){ memberUnsub(); memberUnsub=null; }
