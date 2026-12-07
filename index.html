@@ -1502,7 +1502,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.12.07';
+const SITE_VERSION='2026.12.07b';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }
@@ -2362,7 +2362,8 @@ function watchRoster(){ if(S.demo||watchRoster.on||!S.isAdmin) return; watchRost
 const rosterAll=()=>[]; // the uploaded UMD roster is retired
 const jobsAll=()=>S.demo?(DEMO.jobs||[]):ADM_R.jobs;
 const gateCode=()=>S.demo?(DEMO.code||'demo'):ADM_R.code;
-const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:c==='A3'?[post,post+'#2']:[post]; };
+// Group A3 has two seats; Group Stan/Eval has four (Officer, Assistant Officer and two NCOICs)
+const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
 async function rosterFree(slot){ if(!slot||S.demo) return; await FB.fs.doc('jobs/'+slot).delete().catch(()=>{}); }
 async function setGateCode(code){ const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.'); const old=gateCode();
   if(S.demo){ DEMO.code=c; } else { await FB.fs.doc('gate/'+c).set({at:new Date().toISOString()}); await FB.fs.doc('secret/gate').set({code:c,at:new Date().toISOString()}); if(old&&old!==c) await FB.fs.doc('gate/'+old).delete().catch(()=>{}); ADM_R.code=c; }

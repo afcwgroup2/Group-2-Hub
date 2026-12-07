@@ -152,7 +152,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07b';
     }
     match /directory/{d} {
       allow read: if isMember();
@@ -162,7 +162,7 @@ service cloud.firestore {
     // ---------- getting access: Google sign-in + the Group 2 access code + name, unit and job from a dropdown ----------
     // No approval. The code exists as gate/{code} (admins create it; no one can list it), so a person must know it.
     // Their access record must hold exactly one job and exactly the access fields that job gives (the site's derive()).
-    // Each squadron or Group job has one holder (A3 two): the claim also creates jobs/{post} (or jobs/{post}#2), which must not
+    // Each squadron or Group job has one holder (Group A3 two, Group Stan/Eval four): the claim also creates jobs/{post} (or jobs/{post}#2), which must not
     // exist yet. Permanent Party (G2:PP) is view only and has no limit. Admins see and fix everything in Admin › UMD.
     function jobPath(slot) { return /databases/$(database)/documents/jobs/$(slot); }
     function selfJoin() {
@@ -180,7 +180,7 @@ service cloud.firestore {
           || (cmd && d.cmdUnits == [u] && d.unitDivs == [] && d.divs == [] && d.units == [u] && d.gDivs == [])
           || (!pp && !cmd && c in ['A1', 'A2', 'A3', 'A46', 'SE', 'FS'] && d.cmdUnits == [] && d.unitDivs == [post] && d.divs == [c] && d.units == [u]
               && ((u == 'G2' && d.gDivs == [c]) || (u != 'G2' && d.gDivs == []))))
-        && (pp || ((d.slot == post || d.slot == post + '#2') && !exists(jobPath(d.slot)) && getAfter(jobPath(d.slot)).data.by == em()));
+        && (pp || (d.slot in [post, post + '#2', post + '#3', post + '#4'] && !exists(jobPath(d.slot)) && getAfter(jobPath(d.slot)).data.by == em()));
     }
     match /members/{e} {
       allow read: if isAdmin() || (signedIn() && e == em());
@@ -192,7 +192,7 @@ service cloud.firestore {
       allow list, update, delete: if isAdmin();
       allow create: if isAdmin() || (signedIn() && request.resource.data.keys().hasOnly(['by', 'post', 'name', 'at'])
         && request.resource.data.by == em()
-        && (slot == request.resource.data.post || slot == request.resource.data.post + '#2')
+        && slot in [request.resource.data.post, request.resource.data.post + '#2', request.resource.data.post + '#3', request.resource.data.post + '#4']
         && getAfter(mePath()).data.posts == [request.resource.data.post] && getAfter(mePath()).data.slot == slot);
     }
     match /gate/{c} {
