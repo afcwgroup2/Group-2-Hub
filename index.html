@@ -1352,9 +1352,9 @@ const FORMS_DEFAULT=[
   {id:'esss',home:'A1',name:'eSSS (AF 1768 staff summary sheet)',cat:'Admin',builder:'',src:'https://www.e-publishing.af.mil',who:'Your class-year chain → Squadron CC → AOC',
    what:'Pass and special-request packages routed on a staff summary sheet.',
    steps:'Use your squadron’s eSSS template (CS-12 cadets: the One Stop Shop builder).\nRoute it at least two weeks before the event.\nIf a tasker asks for it, upload it there and submit.'},
-  {id:'funds',home:'A46',name:'Funds request (CUL, O&M, SMW)',cat:'A4/6',builder:'funds',src:'',who:'Squadron A4/6 → Squadron CC → Group A4/6 → fund manager',
+  {id:'funds',home:'A46',name:'Funds request (each fund’s own paperwork)',cat:'A4/6',builder:'funds',src:'',who:'Depends on the fund: the A4/6 page shows who signs and where it goes',
    what:'Requesting money for an event or purchase from the right fund.',
-   steps:'Pick the fund that fits the purchase (Group A4/6 keeps the current rules for each fund).\nGet a quote or itemized estimate.\nFill in the funds request builder on the A4/6 page: fund, purpose, line items and justification. The total adds itself up.\nSign it in Adobe, upload it to the funds tasker and click Submit for review.\nKeep receipts. Group A4/6 will ask for them after the event.'}];
+   steps:'Open A4/6 › Funds & vendors and pick the fund that fits what you’re buying.\nFill in that fund’s request. It checks the fund’s rules as you go (caps, lead times, vendors, market research, Section 889).\nFix anything it flags, tick the checklist, then download the PDF.\nGet the signatures it lists and send it where it says. If the fund has an official form, fill that in too; it’s linked beside the request.\nKeep receipts.'}];
 const formsList=()=>(need('forms'),S.forms&&Array.isArray(S.forms.list)&&S.forms.list.length)?S.forms.list:FORMS_DEFAULT;
 /* Each form card lives on one page: its division's A-Staff page, or Squadron Commander (home 'CMD'). The Group chief of that
    division (or Group command staff, or a site admin) keeps it current. */
@@ -1655,7 +1655,7 @@ VIEWS.astaff=function(){
   const tabs=dutyTabs(); if(!tabs.length) return emptyState('The Duty tab is for Group staff.');
   let c=S.sub.div; if(!tabs.some(d=>d[0]===c)) c=tabs[0][0];
   const isCmd=DUTY_CMD.some(x=>x[0]===c);
-  const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','Funds & vendors'],['A46build','Funds request builder']]};
+  const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','Funds & vendors']]};
   const [v,vSeg]=seg('divv_'+c,[['tasks','Tasker tracker'],...(tools[c]||[]),...(isCmd?[]:[['lib','Library']])],'tasks');
   const tlist=taskers().filter(t=>c==='CC'?(t.div==='CC'||t.div==='ALL')&&t.sq!==GROUP:tDivs(t).includes(c)&&(!isCmd||t.sq!==GROUP));
   const openN=tlist.filter(t=>!taskerDoneForMe(t)).length;
@@ -2054,8 +2054,8 @@ function taskerPicker(pdf){ const want=({'Semester Training Plan':/^stp$/,'Execu
       h('button',{class:'btn sm pri',onclick:async()=>{ const u=myAckUnits(t)[0]; const f=await uploadFile(new File([pdf.blob],pdf.fn,{type:'application/pdf'}),{sq:u,div:t.div,c:'item',up:true}); if(!f) return; const a=ackOf(t,u)||{};
         await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:a.status&&a.status!=='Returned'?a.status:'Working',files:[...filesOf(a),f],file:null,who:myName(),when:new Date().toISOString()}); toast('Uploaded. Open the tasker and click Submit for review.'); openDialog(()=>taskerCard(S.items.get(t.id))); }},'Upload this copy')))):emptyState('You have no open taskers to upload to. Group posts taskers on each A-Staff page.')); }
 // where a builder lives
-function openBuilder(k){ if(!isGroupStaff()&&['stp','swe','aar','tplan','plan','funds'].includes(k)){ const lane=k==='funds'?'A46':'A3'; return goLane(lane,({tplan:'stp',plan:'stp',funds:'A46build'})[k]||k); }
-  if(['stp','swe','aar','tplan','plan'].includes(k)){ S.sub.div='A3'; S.sub['divv_A3']=({tplan:'stp',plan:'stp'})[k]||k; go('astaff'); } else if(k==='f724'||k==='fb'){ S.sub.doc='f724'; go('paper',{pv:'build'}); } else if(k==='funds'){ S.sub.div='A46'; S.sub['divv_A46']='A46build'; go('astaff'); } else { S.sub.doc=k; go('paper',{pv:'build'}); } }
+function openBuilder(k){ if(!isGroupStaff()&&['stp','swe','aar','tplan','plan','funds'].includes(k)){ const lane=k==='funds'?'A46':'A3'; return goLane(lane,({tplan:'stp',plan:'stp',funds:'funds'})[k]||k); }
+  if(['stp','swe','aar','tplan','plan'].includes(k)){ S.sub.div='A3'; S.sub['divv_A3']=({tplan:'stp',plan:'stp'})[k]||k; go('astaff'); } else if(k==='f724'||k==='fb'){ S.sub.doc='f724'; go('paper',{pv:'build'}); } else if(k==='funds'){ S.sub.div='A46'; S.sub['divv_A46']='funds'; go('astaff'); } else { S.sub.doc=k; go('paper',{pv:'build'}); } }
 
 /* ================= STORAGE ROOM (A3) =================
    Group 2's training equipment, from the 30 Oct 26 inventory. Squadron A3s (or command staff) request it for a date range;
@@ -2265,7 +2265,7 @@ const LANE_TOOLS={
   FS:[['tasks','Taskers'],['fsw','Weekly wrap-up']],
   A1:[['tasks','Taskers'],['tool','Awards'],['lib','Library']],
   A3:[['tasks','Taskers'],['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room'],['lib','Library']],
-  A46:[['tasks','Taskers'],['funds','Funds & vendors'],['A46build','Funds request builder'],['lib','Library']]};
+  A46:[['tasks','Taskers'],['funds','Funds & vendors'],['lib','Library']]};
 const laneDivs=c=>c==='CMD'?['CC','SEL','COS','ALL']:[c];
 const laneTaskers=l=>taskers().filter(t=>laneDivs(l.c).includes(t.div)&&(t.sq===l.u||t.sq==='ALL'));
 function laneView(l){ const k=laneKey(l); const tools=LANE_TOOLS[l.c]||[['tasks','Taskers'],['lib','Library']];
@@ -2691,6 +2691,124 @@ function culVendorPanel(){ const ed=canEditDiv('A46'); const l=culVendors();
       h('tbody',null,l.map(v=>h('tr',null,h('td',null,h('b',null,String(v.name))),h('td',null,h('span',{class:'chip '+(v.how==='RE'?'sky':'ok')},CUL_HOW[v.how]||'')),h('td',{class:'small'},v.e889?'✓ Compliant':''),h('td',{class:'small'},[v.contact,v.limits].filter(Boolean).map(String).join(' · ')),ed?h('td',null,h('button',{class:'btn sm',onclick:()=>{ S.edit.vend=null; openDialog(()=>vendorForm(v)); }},'Edit')):null)))))
       :h('p',{class:'muted small'},ed?'Add each vendor from Mitchell Hall’s approved list, and note which ones must use the reimbursement method.':'Group A4/6 hasn’t posted the approved vendor list yet. Ask your Group A4/6 before you order.'),
     h('h3',{style:'margin-top:14px'},'Rules for every CUL vendor'),h('ul',{class:'rt',style:'margin:0;padding-left:20px'},CUL_RULES.map(x=>h('li',{style:'margin:4px 0'},x)))); }
+
+/* ================= Fund paperwork: each fund builds its own request, with that fund's rules checked =================
+   Every fund has different paperwork and different criteria, so each fund page has its own form. Blocking problems stop
+   the download; the checklist lists what must go with it. The official blank form (if Group A4/6 has put it in the
+   A4/6 Library under the name below) is linked beside it. */
+const bizDays=(a,b)=>{ let n=0, d=new Date(a+'T12:00'); const e=new Date(b+'T12:00'); if(!(e>d)) return 0; while(d<e){ d.setDate(d.getDate()+1); const w=d.getDay(); if(w&&w<6) n++; } return n; };
+const MEAL={breakfast:5,lunch:7,dinner:9};
+const FF_FORM={CUL:'CUL Request Form','O&M':'Market Research Report',SUPT:'Purchase Request Form',AOG:'Request for Funds',SMW:'SM&W Funding Request',UAF:'Fundraiser request'};
+function officialForm(k){ const nm=FF_FORM[k]; const f=divFiles('A46').find(x=>x&&x.title&&norm(x.title).includes(norm(nm)));
+  return h('div',{class:'row small',style:'gap:8px'},h('b',null,'Official form: '),nm,f?[f.href?h('a',{class:'btn sm',href:f.href,download:''},'⬇ Download'):null,linkChip(f.link),fileChip(f.file)]:h('span',{class:'muted'},canEditDiv('A46')?`Not on the site yet. Add it to the A4/6 Library with “${nm}” in its name and it will show here.`:'Get it from your AMT or Group A4/6.')); }
+function ffState(k){ B.ff=B.ff||{}; const unit=ME().units.find(x=>x!==GROUP)||''; const base={unit,requester:myName(),poc:'',items:[{item:'',qty:1,cost:'',note:''}],checks:{}};
+  const extra={CUL:{event:'',kind:'Training',meal:'dinner',date:'',cadets:'',method:'MH',vendor:''},
+    'O&M':{need:'',where:'',why:'',specs:'',date:'',mand:'',mandSrc:'',mrr:[{v:'',p:''},{v:'',p:''},{v:'',p:''}],pick:'',v889:''},
+    SUPT:{event:'',date:'',food:'No',mand:'',mrr:[{v:'',p:''},{v:'',p:''}],vendor:'',v889:''},
+    AOG:{event:'',date:'',tmt:'',why:''},
+    SMW:{date:'',quarter:'',people:''},
+    UAF:{kind:'',start:'',end:'',count:'1',bal:'',goal:'',where:'On base'}}[k]||{};
+  const st=B.ff[k]||(B.ff[k]={...base,...JSON.parse(JSON.stringify(extra))}); return st; }
+function ffItems(st,cols){ const total=st.items.reduce((a,r)=>a+(Number(r.qty)||0)*(Number(r.cost)||0),0);
+  return {total,el:h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Items'),h('span',{class:'chip sun'},'Total '+money(total)),h('button',{class:'btn sm',onclick:()=>{ st.items.push({item:'',qty:1,cost:'',note:''}); bsave(); render(); }},'+ Item')),
+    h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Item','Qty','Unit cost',cols||'Notes','Line total',''].map(x=>h('th',null,x)))),
+      h('tbody',null,st.items.map((r,i)=>h('tr',null,h('td',null,h('input',{type:'text',value:r.item,style:'min-width:180px',oninput:e=>{ r.item=e.target.value; bsave(); schedule(); }})),
+        h('td',null,h('input',{type:'number',min:0,value:r.qty,style:'width:70px',oninput:e=>{ r.qty=e.target.value; bsave(); schedule(); }})),
+        h('td',null,h('input',{type:'number',min:0,step:'0.01',value:r.cost,style:'width:100px',oninput:e=>{ r.cost=e.target.value; bsave(); schedule(); }})),
+        h('td',null,h('input',{type:'text',value:r.note,style:'min-width:120px',oninput:e=>{ r.note=e.target.value; bsave(); }})),
+        h('td',{class:'num mono'},money((Number(r.qty)||0)*(Number(r.cost)||0))),
+        h('td',null,st.items.length>1?h('button',{class:'btn sm danger',onclick:()=>{ st.items.splice(i,1); bsave(); render(); }},'×'):null)))))))}; }
+// each fund: its fields, the rules it must meet (bad = blocks the download, warn = caution), what must go with it, who signs, and where it goes
+function fundForm(k){ const ff=(o,key,l,x={})=>bf(o,key,l,{...x,live:true}); const st=ffState(k); const t=today(); const it=ffItems(st,k==='SUPT'?'UPC / SKU':k==='O&M'?'Specs':k==='CUL'?'Cadet food only':'Notes'); const bad=[], warn=[]; let fields, checks, sigs, route, rows;
+  const chk=(id,txt)=>[id,txt];
+  if(k==='CUL'){ const n=Number(st.cadets)||0, cap=n*MEAL[st.meal]; const vs=culVendors().filter(v=>st.method==='VEN'||v.how===st.method); const v=culVendors().find(x=>x.name===st.vendor);
+    const lead=st.method==='MH'?15:10, bd=st.date?bizDays(t,st.date):0, md=st.date?st.date.slice(5):'';
+    if(!st.event) bad.push('Name the event.'); if(!st.date) bad.push('Pick the event date.'); if(!n) bad.push('Enter how many cadets.');
+    if(st.date&&bd<lead) bad.push(`Too late: ${st.method==='MH'?'direct pay':'this method'} needs ${lead} business days and the event is ${bd} away.`);
+    if(md&&md>'05-15'&&md<'08-01') bad.push('CUL can’t be used mid-May to August.');
+    if(st.meal==='lunch'&&st.date&&[1,2,3,4,5].includes(new Date(st.date+'T12:00').getDay())) warn.push('Weekday lunch: CUL can’t be used during mandatory lunch.');
+    if(it.total>cap&&n) bad.push(`Over the cap: ${n} cadets × $${MEAL[st.meal]} ${st.meal} = ${money(cap)}. Cut the order or pay the difference separately.`);
+    if(st.method!=='VEN'&&!st.vendor) bad.push('Pick an approved vendor.'); if(v&&v.how==='RE'&&st.method==='MH') bad.push(`${v.name} is reimburse only.`);
+    fields=[ff(st,'event','Event',{wide:true,ph:'CS15 Silver weekend breakfast'}),ff(st,'kind','Event type',{type:'select',options:['Training','Mentorship','Social decorum']}),ff(st,'meal','Meal',{type:'select',options:['breakfast','lunch','dinner']}),
+      ff(st,'date','Event date',{type:'date'}),ff(st,'cadets','Number of cadets',{type:'number'}),
+      h('label',{class:'f'},'How it’s paid',h('select',{onchange:e=>{ st.method=e.target.value; st.vendor=''; bsave(); render(); }},[['MH','Direct pay (Mitchell Hall pays)'],['RE','Reimburse (squadron pays first)'],['VEN','On-base venue']].map(([a,b])=>h('option',{value:a,selected:st.method===a},b)))),
+      st.method==='VEN'?ff(st,'vendor','Venue',{type:'select',options:['','Falcon Club','Golf Course','Bowling Center']}):h('label',{class:'f'},'Approved vendor',h('select',{onchange:e=>{ st.vendor=e.target.value; bsave(); render(); }},[h('option',{value:''},'Pick a vendor'),...vs.map(x=>h('option',{value:x.name,selected:st.vendor===x.name},x.name))]))];
+    it.el.insertBefore(h('div',{class:'small muted',style:'margin:4px 0'},`Cap: ${n||0} cadets × $${MEAL[st.meal]} = ${money(cap)}. Cadet food only: no tax, tips, surcharges, paper products or alcohol.`),it.el.children[1]);
+    checks=[chk('inv','Itemized invoice or quote for cadet food only'),chk('sig','Signed by the AOC or AMT'),...(st.method==='RE'?[chk('eft','EFT form on file; the squadron bank account will pay (never a personal card)')]:[]),...(st.method==='VEN'?[chk('venue','Venue event form signed by the Sq/CC or AMT')]:[]),chk('rcpt','Receipts turned in within 1 business day after the event')];
+    sigs=['Requester','AOC / AMT','Group A4/6']; route='Get the AOC or AMT signature, then send it to Group A4/6. Group A4/6 submits it to Mitchell Hall; once approved, an eSSS routes through the AOC/AMT to CW/CV.';
+    rows=[{grid:[['Event',st.event],['Type',st.kind],['Date',st.date?fmtShort(st.date):''],['Meal',st.meal]]},{grid:[['Cadets',String(n||'')],['Cap',money(cap)],['Payment',{MH:'Direct pay',RE:'Reimburse',VEN:'On-base venue'}[st.method]],['Vendor',st.vendor]]}]; }
+  else if(k==='O&M'){ const mrrN=st.mrr.filter(x=>x.v&&x.p).length; const vend=st.mand==='Yes'?st.mandSrc:st.pick; const on889=SEC889.Miscellaneous.concat(SEC889.Food).some(x=>vend&&norm(x).includes(norm(vend).split(' ')[0]));
+    if(!st.need) bad.push('Describe the requirement.'); if(!st.why) bad.push('Say why it’s mission-essential.'); if(!st.date) bad.push('Pick the date needed.');
+    if(!st.mand) bad.push('Say whether a mandatory source has it.'); if(st.mand==='Yes'&&!st.mandSrc) bad.push('Name the mandatory source.');
+    if(st.mand==='No'&&mrrN<2) bad.push('Market research: compare at least 2 open-market vendors (3 is better).'); if(st.mand==='No'&&!st.pick) bad.push('Name the vendor you picked.');
+    if(vend&&!on889&&st.v889!=='Yes') bad.push('Confirm the vendor is Section 889 compliant (GSA representations or Form 889).');
+    if(/amazon/i.test(vend||'')) warn.push('Amazon: it must be sold AND shipped by Amazon.');
+    fields=[ff(st,'need','Requirement (item, quantity)',{wide:true}),ff(st,'where','Where it will be used'),ff(st,'date','Date needed',{type:'date'}),ff(st,'why','Why it’s mission-essential',{type:'textarea',rows:2,wide:true}),ff(st,'specs','Required specs',{type:'textarea',rows:2,wide:true}),
+      ff(st,'mand','Mandatory source has it? (agency stock, UNICOR, AbilityOne/Envision, DLA, GSA Advantage, DAF Launchpad)',{type:'select',options:['','Yes','No'],wide:true}),
+      st.mand==='Yes'?ff(st,'mandSrc','Which mandatory source'):null,
+      st.mand==='No'?h('div',{class:'f wide'},h('div',{class:'small',style:'font-weight:700'},'Market research (2–3 vendors)'),...st.mrr.map((r,i)=>h('div',{class:'row'},h('input',{placeholder:`Vendor ${i+1}`,value:r.v,oninput:e=>{ r.v=e.target.value; bsave(); schedule(); }}),h('input',{type:'number',placeholder:'Price',value:r.p,style:'width:110px',oninput:e=>{ r.p=e.target.value; bsave(); schedule(); }})))):null,
+      st.mand==='No'?ff(st,'pick','Vendor picked'):null,
+      vend&&!on889?ff(st,'v889','Vendor verified Section 889 compliant?',{type:'select',options:['','Yes','No']}):null].filter(Boolean);
+    checks=[chk('cart','Invoice, quote or cart screenshot (unit price, shipping, total). Don’t place the order.'),chk('inv','Checked squadron inventory first'),chk('amt','Sent to the squadron AMT, who routes it to the cardholder and Approving Official'),chk('pick','Pick up, verify and sign the receipt when it arrives')];
+    sigs=['Requester','Squadron A4/6','AMT']; route='Send the package to your squadron AMT. The cardholder buys it; never buy it yourself for reimbursement.';
+    rows=[{label:'Requirement',text:`${st.need}\nUsed at: ${st.where}\nNeeded by: ${st.date?fmtShort(st.date):''}`},{label:'Why it’s mission-essential',text:st.why},{label:'Specs',text:st.specs},
+      {label:'Sourcing',text:st.mand==='Yes'?`Mandatory source: ${st.mandSrc}. No MRR required.`:`No mandatory source fits. Market research: ${st.mrr.filter(x=>x.v).map(x=>`${x.v} ${x.p?money(x.p):''}`).join('; ')}. Selected: ${st.pick}.`},{label:'Section 889',text:vend?(on889?`${vend} is on the Group 889 approved list.`:st.v889==='Yes'?`${vend} verified compliant.`:'Not verified'):''}]; }
+  else if(k==='SUPT'){ const food=st.food==='Yes'; const mrrN=st.mrr.filter(x=>x.v&&x.p).length; const vend=st.vendor; const on889=SEC889.Miscellaneous.concat(SEC889.Food).some(x=>vend&&norm(x).includes(norm(vend).split(' ')[0]));
+    if(!st.event) bad.push('Give the purpose and event (e.g. “Front Porch Thursday”).'); if(!st.date) bad.push('Pick the event date.'); if(!vend) bad.push('Name the vendor.');
+    if(!food&&!st.mand) bad.push('Say whether a mandatory source has it.'); if(!food&&st.mand==='No'&&mrrN<2) bad.push('Market research: compare 2–3 vendors (not needed for food).');
+    if(vend&&!on889&&st.v889!=='Yes') bad.push('Confirm the vendor is Section 889 compliant.');
+    if(st.items.some(r=>r.item&&!r.note)) warn.push('Add the UPC or SKU where there is one. Too little detail is the most common rejection.');
+    if(st.date&&st.date<=t) bad.push('Submit before the event.');
+    fields=[ff(st,'event','Purpose and event',{wide:true,ph:'Front Porch Thursday, 12 Feb'}),ff(st,'date','Event date',{type:'date'}),ff(st,'food','Is it food?',{type:'select',options:['No','Yes']}),ff(st,'vendor','Vendor'),
+      !food?ff(st,'mand','Mandatory source has it? (in-organization, AbilityOne, Envision)',{type:'select',options:['','Yes','No'],wide:true}):null,
+      !food&&st.mand==='No'?h('div',{class:'f wide'},h('div',{class:'small',style:'font-weight:700'},'Market research (2–3 vendors)'),...st.mrr.map((r,i)=>h('div',{class:'row'},h('input',{placeholder:`Vendor ${i+1}`,value:r.v,oninput:e=>{ r.v=e.target.value; bsave(); schedule(); }}),h('input',{type:'number',placeholder:'Price',value:r.p,style:'width:110px',oninput:e=>{ r.p=e.target.value; bsave(); schedule(); }})))):null,
+      vend&&!on889?ff(st,'v889','Vendor verified Section 889 compliant?',{type:'select',options:['','Yes','No']}):null].filter(Boolean);
+    checks=[chk('sig','Signed by the Squadron Commander or AMT (cadet signatures aren’t accepted)'),chk('amt','Routed through the AMT to the cardholder'),chk('pick','Pick up and sign for the order on delivery')];
+    sigs=['Requester','Squadron Commander or AMT','Cardholder']; route='Route through your AMT to the cardholder before the event. No TMT tasker needed.';
+    rows=[{grid:[['Purpose / event',st.event],['Event date',st.date?fmtShort(st.date):''],['Vendor',vend],['Section 889',on889?'On Group list':st.v889==='Yes'?'Verified':'']]}]; }
+  else if(k==='AOG'){ if(!st.event) bad.push('Describe what it’s for.'); if(!st.tmt) bad.push('Enter the approved TMT tasker number. Every gift-fund use needs one.'); if(!st.why) bad.push('Give the justification.');
+    fields=[ff(st,'event','What it’s for',{wide:true}),ff(st,'date','Date needed',{type:'date'}),ff(st,'tmt','Approved TMT tasker #'),ff(st,'why','Justification',{type:'textarea',rows:2,wide:true})];
+    checks=[chk('tmt','Approved TMT tasker attached'),chk('bal','Checked the squadron’s gift-fund balance with the AMT')];
+    sigs=['Requester','Cardholder','Approving Official','Group Commander']; route='Send it to Group with the approved TMT tasker attached. The Group Commander signs last; approval can take weeks.';
+    rows=[{grid:[['For',st.event],['Needed by',st.date?fmtShort(st.date):''],['TMT tasker',st.tmt]]},{label:'Justification',text:st.why}]; }
+  else if(k==='SMW'){ const n=Number(st.people)||0, cap=Math.min(3*n,200), d1=st.date?Math.round((new Date(st.date)-new Date(t))/864e5):0, bd=st.date?bizDays(t,st.date):0;
+    if(!st.date) bad.push('Pick the commander’s call date.'); if(!n) bad.push('Enter the number attending.'); if(it.total>cap&&n) bad.push(`Over the limit: $3 × ${n} or $200, whichever is less = ${money(cap)}.`);
+    if(st.date&&d1<14) bad.push(`Too late for the Squadron Commander (14 days out); it’s ${d1} days away.`); else if(st.date&&bd<10) bad.push(`Too late for FSS (10 workdays out); it’s ${bd} workdays away.`);
+    if(it.total>500) warn.push('Over $500: an EFT form is needed for reimbursement.');
+    fields=[ff(st,'date','Commander’s call date',{type:'date'}),ff(st,'quarter','Quarter',{type:'select',options:['','Q1 (Oct–Dec)','Q2 (Jan–Mar)','Q3 (Apr–Jun)','Q4 (Jul–Sep)']}),ff(st,'people','Number attending',{type:'number'})];
+    it.el.insertBefore(h('div',{class:'small muted',style:'margin:4px 0'},`Light refreshments only. Limit ${money(cap)}. One per quarter; unused quarters don’t roll over.`),it.el.children[1]);
+    checks=[chk('one','This is the squadron’s only SM&W commander’s call this quarter'),chk('rcpt','Keep every receipt for reimbursement')];
+    sigs=['Requester','Squadron Commander','FSS']; route='Squadron Commander 14 days out, then FSS no later than 10 workdays out.';
+    rows=[{grid:[['Commander’s call',st.date?fmtShort(st.date):''],['Quarter',st.quarter],['Attending',String(n||'')],['Limit',money(cap)]]}]; }
+  else { if(!st.kind) bad.push('Describe the fundraiser.'); if(Number(st.count)>2) bad.push('Only 2 fundraisers a year are allowed.'); if(st.where!=='On base') bad.push('Fundraising must be on base (online advertising is fine).');
+    if((Number(st.bal)||0)+(Number(st.goal)||0)>1000) warn.push('This would put the account over $1,000. It can only stay over for 6 months.');
+    fields=[ff(st,'kind','Fundraiser',{wide:true,ph:'Bake sale in the squadron area'}),ff(st,'start','Start',{type:'date'}),ff(st,'end','End',{type:'date'}),ff(st,'count','Fundraiser number this year',{type:'select',options:['1','2','3']}),
+      ff(st,'where','Where',{type:'select',options:['On base','Off base']}),ff(st,'bal','Current account balance ($)',{type:'number'}),ff(st,'goal','Expected proceeds ($)',{type:'number'})];
+    checks=[chk('aafes','Doesn’t compete with AAFES and doesn’t solicit gifts'),chk('duty','No private-organization activity during duty hours or in uniform')];
+    sigs=['Requester','Squadron Commander','FSS Commander']; route='Send to the FSS Commander for approval before the fundraiser.';
+    rows=[{grid:[['Fundraiser',st.kind],['Dates',[st.start,st.end].filter(Boolean).map(fmtShort).join(' – ')],['Number this year',st.count],['Where',st.where]]},{grid:[['Balance',st.bal?money(st.bal):''],['Expected',st.goal?money(st.goal):''],['After',money((Number(st.bal)||0)+(Number(st.goal)||0))]]}]; }
+  const hasItems=k!=='UAF';
+  if(hasItems&&!st.items.some(r=>r.item)) bad.push('Add at least one item.');
+  const notDone=checks.filter(([id])=>!st.checks[id]);
+  const head=[ff(st,'unit','Unit',{ph:'CS15'}),ff(st,'requester','Requested by (rank, name, position)'),ff(st,'poc','POC phone / email')];
+  return h('div',{class:'stack'},
+    h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`Build the ${FUND_NAMES[k]} request`),h('span',{class:'chip '+(bad.length?'bad':'ok')},bad.length?`${bad.length} to fix`:'Ready')),officialForm(k),
+      h('div',{class:'fgrid',style:'margin-top:8px'},...head,...fields)),
+    hasItems?it.el:null,
+    h('div',{class:'panel'},h('h3',null,'Before you submit'),
+      bad.length?h('div',{class:'banner bad small'},h('b',null,'Fix first: '),h('ul',{style:'margin:4px 0 0;padding-left:18px'},bad.map(x=>h('li',null,x)))):null,
+      warn.length?h('div',{class:'banner warn small'},h('ul',{style:'margin:0;padding-left:18px'},warn.map(x=>h('li',null,x)))):null,
+      h('div',{class:'stack',style:'gap:6px'},checks.map(([id,txt])=>h('label',{class:'ck'},h('input',{type:'checkbox',checked:!!st.checks[id],onchange:e=>{ st.checks[id]=e.target.checked; bsave(); render(); }}),txt))),
+      h('div',{class:'small',style:'margin-top:8px'},h('b',null,'Where it goes: '),route)),
+    bad.length?h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn pri',disabled:true},'Download request (PDF)')):
+    downloadRow(`Download ${FUND_NAMES[k]} request (PDF)`,()=>buildSheet(`${FUND_NAMES[k].toUpperCase()} FUNDS REQUEST`,[
+        {grid:[['Unit',st.unit],['Requested by',st.requester],['POC',st.poc],['Date',fmtShort(t)]]},...rows,
+        ...(hasItems?[{label:'Items',table:{cols:['Item','Qty','Unit cost',k==='SUPT'?'UPC / SKU':'Notes','Line total'],w:[200,40,80,120,92],rows:[...st.items.filter(r=>r.item).map(r=>[r.item,String(r.qty||''),r.cost?money(r.cost):'',r.note,money((Number(r.qty)||0)*(Number(r.cost)||0))]),['','','','TOTAL',money(it.total)]]}}]:[]),
+        {label:'Checklist',table:{cols:['Done','Item'],w:[50,482],rows:checks.map(([id,txt])=>[st.checks[id]?'Yes':'No',txt])}},{label:'Routing',text:route}],
+        {sub:`${FF_FORM[k]?'Supports the '+FF_FORM[k]+' · ':''}Cadet Group 2 · ${fmtDate(t)}`,sigs}),
+      ()=>`${FUND_NAMES[k]} request - ${st.unit||''} ${st.event||st.kind||''}.pdf`.replace(/\s+/g,' '),'Funds request',()=>`${st.unit?st.unit+' ':''}${FUND_NAMES[k]} request`),
+    notDone.length&&!bad.length?h('div',{class:'small muted'},`${notDone.length} checklist item${notDone.length>1?'s':''} not ticked yet; they print as “No”.`):null); }
+
 const FUND_NAMES={'O&M':'O&M',SUPT:'Supt’s morale funds',AOG:'Squadron gift / AOG',CUL:'CUL (Mitchell Hall)',SMW:'SM&W',UAF:'Unofficial fund'};
 function fundGuide(){ const keys=FUND_GUIDE.map(f=>f.k); let k=S.sub.fundk3; if(!keys.includes(k)) k='CUL';
   const list=(l,ol)=>h(ol?'ol':'ul',{class:'rt',style:'margin:0;padding-left:20px'},l.map(x=>h('li',{style:'margin:4px 0'},x)));
@@ -2702,11 +2820,11 @@ function fundGuide(){ const keys=FUND_GUIDE.map(f=>f.k); let k=S.sub.fundk3; if(
     h('div',{class:'panel'},h('h3',{style:'margin-top:0'},f.t),h('p',{style:'margin:0 0 8px'},f.what),
       h('div',{class:'grid2'},h('div',null,h('div',{class:'small',style:'font-weight:700'},'Pays for'),h('div',{class:'small'},q[1])),h('div',null,h('div',{class:'small',style:'font-weight:700'},'Can’t pay for'),h('div',{class:'small'},q[2])),
         h('div',null,h('div',{class:'small',style:'font-weight:700'},'Paperwork'),h('div',{class:'small'},q[4])),h('div',null,h('div',{class:'small',style:'font-weight:700'},'Lead time'),h('div',{class:'small'},q[5])))),
-    k==='CUL'?culVendorPanel():null,
-    ['CUL','O&M','SUPT'].includes(k)?sec889Panel():null,
-    f.steps.length?h('div',{class:'panel'},h('h3',null,'Steps'),list(f.steps,true)):h('div',{class:'panel'},h('h3',null,'Rules'),list(f.sec[0][1])),
     f.watch?h('div',{class:'banner warn small'},h('b',null,'Watch out: '),f.watch):null,
-    f.build?h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn pri',onclick:()=>{ if(B.funds){ B.funds.fund=f.build; bsave(); } else S.fundPre=f.build; S.sub[isGroupStaff()?'divv_A46':'lanev_'+S.sub.lane]='A46build'; render(); }},`Start ${f.build==='O&M'?'an':'a'} ${f.build==='SMW'?'SM&W':f.build} request →`)):null);
+    fundForm(k),
+    k==='CUL'?h('details',{class:'box'},h('summary',null,h('b',null,`Approved CUL vendors (${culVendors().length})`),h('span',{class:'small muted'},' · direct pay or reimburse only, and the rules for every vendor')),culVendorPanel()):null,
+    ['CUL','O&M','SUPT'].includes(k)?h('details',{class:'box'},h('summary',null,h('b',null,'Section 889 approved vendors')),sec889Panel()):null,
+    h('details',{class:'box'},h('summary',null,h('b',null,f.steps.length?'Full steps':'Rules')),f.steps.length?list(f.steps,true):list(f.sec[0][1])));
   return h('div',{class:'stack'},h('div',{class:'small muted'},'Pick the fund by what you’re buying: mission items → O&M, cadet food → CUL, morale → Supt’s funds, commander’s call → SM&W.'),cards,body); }
 </script>
 <script>
