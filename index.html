@@ -394,7 +394,7 @@ function personFor(post){ return S.dir.people.filter(p=>(p.posts||[]).includes(p
    config (site settings, forms library), directory (who holds which job), members (access list, admin only), requests. */
 /* ---- shape guard: repair a loaded record to the shape the tabs expect, so one bad record can't break a tab ---- */
 const SHAPE_STR=['title','details','due','date','end','status','note','loc','doc','fromPost','fromName','task','week','lead','leadName','pocName','pocPost','batch','auto','confirm','link','who','when','from','to','name','text','event','handled','created','fund','kind','by'];
-const SHAPE_ARR=['lines','files','people','list','items','booked','objectives','timeline','stw','units','divs','posts'];
+const SHAPE_ARR=['lines','files','people','list','items','booked','objectives','timeline','stw','units','divs','posts','vendors'];
 const SHAPE_OBJ=['levels','q','indorser'];
 function fixShape(o){ if(!o||typeof o!=='object'||Array.isArray(o)) return {};
   SHAPE_STR.forEach(k=>{ if(k in o&&o[k]!=null&&typeof o[k]!=='string') o[k]=typeof o[k]==='number'?String(o[k]):''; });
@@ -1655,7 +1655,7 @@ VIEWS.astaff=function(){
   const tabs=dutyTabs(); if(!tabs.length) return emptyState('The Duty tab is for Group staff.');
   let c=S.sub.div; if(!tabs.some(d=>d[0]===c)) c=tabs[0][0];
   const isCmd=DUTY_CMD.some(x=>x[0]===c);
-  const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','How each fund works'],['A46build','Funds request builder']]};
+  const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','Funds & vendors'],['A46build','Funds request builder']]};
   const [v,vSeg]=seg('divv_'+c,[['tasks','Tasker tracker'],...(tools[c]||[]),...(isCmd?[]:[['lib','Library']])],'tasks');
   const tlist=taskers().filter(t=>c==='CC'?(t.div==='CC'||t.div==='ALL')&&t.sq!==GROUP:tDivs(t).includes(c)&&(!isCmd||t.sq!==GROUP));
   const openN=tlist.filter(t=>!taskerDoneForMe(t)).length;
@@ -2265,7 +2265,7 @@ const LANE_TOOLS={
   FS:[['tasks','Taskers'],['fsw','Weekly wrap-up']],
   A1:[['tasks','Taskers'],['tool','Awards'],['lib','Library']],
   A3:[['tasks','Taskers'],['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room'],['lib','Library']],
-  A46:[['tasks','Taskers'],['funds','How each fund works'],['A46build','Funds request builder'],['lib','Library']]};
+  A46:[['tasks','Taskers'],['funds','Funds & vendors'],['A46build','Funds request builder'],['lib','Library']]};
 const laneDivs=c=>c==='CMD'?['CC','SEL','COS','ALL']:[c];
 const laneTaskers=l=>taskers().filter(t=>laneDivs(l.c).includes(t.div)&&(t.sq===l.u||t.sq==='ALL'));
 function laneView(l){ const k=laneKey(l); const tools=LANE_TOOLS[l.c]||[['tasks','Taskers'],['lib','Library']];
@@ -2666,30 +2666,42 @@ const FUND_GUIDE=[
    watch:'Unused quarters do not roll over, so put all four commander’s calls on the strat calendar at the start of the semester.',build:'SMW'},
   {k:'UAF',t:'Unit Unofficial Activity Funds',what:'The squadron’s own fundraised money, “for us, by us” (in-unit bake sales, swag sales, car washes).',
    sec:[['Rules',['Account limit of $1,000. It can go over temporarily, but for no more than 6 months.','Up to 2 fundraisers per year, approved by the FSS commander.','No off-base advertising (online is fine), no soliciting gift funds, no off-base fundraising, and no competing with AAFES.','A formal private organization (bylaws, insurance) cannot operate during duty hours or in uniform.']]],steps:[]}];
-const FUND_DIRECTIVES=[['Build a semester budget from your strat calendar.','List every event (PFT, honor lessons, Silver training, CC calls, football games, 100s Night, commissioning), assign a POC, estimate the cost, and tag each with its fund. Be ready to execute unfunded if you run over.'],
-  ['Match the fund to the purchase.','If the requirement is food, it is CUL, Supt’s morale funds, or SM&W. It is never O&M.'],
-  ['Plan to the longest lead time.','Default to 15 business days for anything food-related and 14 days for SM&W. Late requests will not be pushed through.'],
-  ['Route CUL requests through Group.','Mitchell Hall only accepts CUL submissions from the Group POC. Send completed, AOC/AMT-signed forms to the Group A4/6.'],
-  ['Expect Group signature on squadron gift fund requests.','Send them with the approved TMT tasker attached.'],
-  ['No personal cards, no self-purchases.','O&M and gift purchases are made by the government cardholder. CUL reimbursements go to the squadron bank account only.'],
-  ['Close the loop.','Pick up deliveries promptly, sign and return receipts the same week, and turn in CUL receipts within 1 business day.'],
-  ['Return what you will not use.','If funds will go unspent, tell Group early so they can be reallocated to another squadron.']];
-const FUND_CONFIRM=['CUL allocation per squadron: the Mitchell Hall procedures (written for AY 2024–25) say $3,800 per AY plus a $9,000 venue allocation, while the purchase request brief says $2K before 16 May. Get the current AY number.','CUL lead time: the form says 10 workdays; the purchase request brief says 15 days. 15 business days is required when Mitchell Hall pays the vendor directly.','CUL end date for this AY (11 May vs. 16 May in different documents).','Group POC for CUL submissions for spring: confirm who holds this at Group.','O&M amount per squadron for this fiscal year (~$5K was CS12’s figure).'];
-function fundGuide(){ const [k,kSeg]=seg('fundk2',[['quick','Quick reference'],...FUND_GUIDE.map(f=>[f.k,{SUPT:'Supt’s gift funds',AOG:'Squadron gift / AOG',SMW:'SM&W',UAF:'Unofficial fund'}[f.k]||f.k]),['dir','Group directives']],'quick');
+// restrictions that apply to every CUL vendor (Mitchell Hall CUL procedures, as summarized in the Funds Guide)
+const CUL_RULES=['Cadets only. Mitchell Hall will not pay for non-cadets.','No tax, tips, surcharges, room charges, paper products or alcohol. Those go on a separate bill the squadron pays.','Get Mitchell Hall approval before ordering. Food bought without approval can leave the squadron paying the vendor.','The invoice must be itemized and list cadet food only.','Academic year only (no events mid-May to August), and never during mandatory lunch.','Pick up what you order. A no-show can forfeit the rest of the squadron’s CUL funds.'];
+const CUL_HOW={MH:'Mitchell Hall pays the vendor',RE:'Squadron pays, then is reimbursed',VEN:'On-base venue (authorization number)'};
+function culVendors(){ const v=divInfo('A46').vendors; return Array.isArray(v)?v.filter(x=>x&&x.name):[]; }
+function vendorForm(old){ const st=S.edit.vend||(S.edit.vend=old?{...old}:{id:uid(),name:'',how:'MH',limits:'',contact:''});
+  const save=async()=>{ if(!String(st.name).trim()) return toast('Name the vendor.'); const row={id:st.id,name:st.name.trim(),how:st.how,limits:st.limits.trim(),contact:st.contact.trim()};
+    await saveDivInfo('A46',{vendors:[...culVendors().filter(x=>x.id!==row.id),row].sort((a,b)=>a.name.localeCompare(b.name))}); S.edit.vend=null; closeDialog(); toast('Vendor list saved'); };
+  const del=async()=>{ await saveDivInfo('A46',{vendors:culVendors().filter(x=>x.id!==st.id)}); S.edit.vend=null; closeDialog(); toast('Vendor removed'); };
+  return h('div',{class:'stack'},h('h3',null,old?'Edit vendor':'Add an approved CUL vendor'),
+    h('div',{class:'fgrid'},h('label',{class:'f wide'},'Vendor',h('input',{value:st.name,oninput:e=>st.name=e.target.value})),
+      h('label',{class:'f'},'How it’s paid',h('select',{onchange:e=>st.how=e.target.value},Object.entries(CUL_HOW).map(([k,l])=>h('option',{value:k,selected:st.how===k},l)))),
+      h('label',{class:'f'},'Contact (optional)',h('input',{value:st.contact,placeholder:'Phone or ordering link',oninput:e=>st.contact=e.target.value})),
+      h('label',{class:'f wide'},'Restrictions for this vendor',h('textarea',{rows:2,placeholder:'e.g. dinner and weekends only; order 15 business days out',oninput:e=>st.limits=e.target.value},st.limits))),
+    h('div',{class:'row'},old?h('button',{class:'btn danger',onclick:del},'Remove'):null,h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.vend=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:save},'Save'))); }
+function culVendorPanel(){ const ed=canEditDiv('A46'); const l=culVendors();
+  return h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Approved CUL vendors'),ed?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.vend=null; openDialog(()=>vendorForm(null)); }},'+ Add a vendor'):null),
+    l.length?h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Vendor','How it’s paid','Restrictions','Contact',ed?'':null].filter(x=>x!=null).map(x=>h('th',null,x)))),
+      h('tbody',null,l.map(v=>h('tr',null,h('td',null,h('b',null,String(v.name))),h('td',{class:'small'},CUL_HOW[v.how]||''),h('td',{class:'small'},String(v.limits||'—')),h('td',{class:'small'},String(v.contact||'')),ed?h('td',null,h('button',{class:'btn sm',onclick:()=>{ S.edit.vend=null; openDialog(()=>vendorForm(v)); }},'Edit')):null)))))
+      :h('p',{class:'muted small'},ed?'Add each vendor from Mitchell Hall’s approved list, and note which ones must use the reimbursement method.':'Group A4/6 hasn’t posted the approved vendor list yet. Ask your Group A4/6 before you order.'),
+    h('h3',{style:'margin-top:14px'},'Rules for every CUL vendor'),h('ul',{class:'rt',style:'margin:0;padding-left:20px'},CUL_RULES.map(x=>h('li',{style:'margin:4px 0'},x)))); }
+const FUND_NAMES={'O&M':'O&M',SUPT:'Supt’s morale funds',AOG:'Squadron gift / AOG',CUL:'CUL (Mitchell Hall)',SMW:'SM&W',UAF:'Unofficial fund'};
+function fundGuide(){ const keys=FUND_GUIDE.map(f=>f.k); let k=S.sub.fundk3; if(!keys.includes(k)) k='CUL';
   const list=(l,ol)=>h(ol?'ol':'ul',{class:'rt',style:'margin:0;padding-left:20px'},l.map(x=>h('li',{style:'margin:4px 0'},x)));
-  let body;
-  if(k==='quick') body=h('div',{class:'stack'},h('div',{class:'banner info small'},h('b',null,'The intent: '),FUND_PURPOSE),
-    h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Fund','Pays for','Cannot pay for','Limit','Paperwork','Lead time'].map(x=>h('th',null,x)))),h('tbody',null,FUND_QUICK.map((r,i)=>h('tr',{class:'click',onclick:()=>{ S.sub.fundk2=['O&M','SUPT','AOG','CUL','SMW','UAF'][i]; render(); }},r.map((c,j)=>h('td',{class:j?'small':''},j?c:h('b',null,c)))))))),
-    h('div',{class:'small muted'},'Click a fund for how it works.'));
-  else if(k==='dir') body=h('div',{class:'panel'},h('h3',null,'Group directives to squadrons'),h('ol',{class:'rt',style:'margin:0;padding-left:20px'},FUND_DIRECTIVES.map(([a,b])=>h('li',{style:'margin:6px 0'},h('b',null,a),' ',b))));
-  else { const f=FUND_GUIDE.find(x=>x.k===k);
-    body=h('div',{class:'stack'},h('div',{class:'panel'},h('h3',{style:'margin-top:0'},f.t),h('p',{style:'margin:0'},f.what)),
-      h('div',{class:'grid2'},...f.sec.map(([t,l])=>h('div',{class:'panel'},h('h3',null,t),list(l,t==='Three ways to buy'))),f.steps.length?h('div',{class:'panel'},h('h3',null,k==='CUL'?'Routing':'How it works'),list(f.steps,true)):null),
-      f.watch?h('div',{class:'banner warn small'},h('b',null,'Watch-outs. '),f.watch):null,
-      f.build?h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn pri',onclick:()=>{ if(B.funds){ B.funds.fund=f.build; bsave(); } else S.fundPre=f.build; S.sub[isGroupStaff()?'divv_A46':'lanev_'+S.sub.lane]='A46build'; render(); }},`Start ${f.build==='O&M'?'an':'a'} ${f.build==='SMW'?'SM&W':f.build} request →`)):null); }
-  return h('div',{class:'stack'},h('div',{class:'row'},kSeg),body,
-    isGroupStaff()?h('details',{class:'box'},h('summary',null,h('b',null,`Items to confirm before release (${FUND_CONFIRM.length})`),h('span',{class:'small muted'},' · Group staff only: confirm with Mitchell Hall, FSS and the AMTs')),list(FUND_CONFIRM)):null,
-    h('div',{class:'small muted'},'Group 2 Squadron Funds Guide, 25 Nov 26. Group A4/6 keeps current POCs and amounts in Misc → Library → A4/6.')); }
+  const f=FUND_GUIDE.find(x=>x.k===k), q=FUND_QUICK[keys.indexOf(k)];
+  const cards=h('div',{class:'fundcards',style:'display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px'},FUND_GUIDE.map((g,i)=>{ const r=FUND_QUICK[i], on=g.k===k;
+    return h('button',{type:'button',class:'panel',style:`display:flex;flex-direction:column;justify-content:flex-start;text-align:left;cursor:pointer;padding:10px 12px;margin:0;border:2px solid ${on?'var(--teal,#0E6E78)':'var(--line)'}`,'aria-pressed':String(on),onclick:()=>{ S.sub.fundk3=g.k; render(); }},
+      h('b',null,FUND_NAMES[g.k]),h('div',{class:'small muted',style:'margin-top:4px'},r[1].split(':')[0]),h('div',{class:'small',style:'margin-top:4px'},r[3])); }));
+  const body=h('div',{class:'stack'},
+    h('div',{class:'panel'},h('h3',{style:'margin-top:0'},f.t),h('p',{style:'margin:0 0 8px'},f.what),
+      h('div',{class:'grid2'},h('div',null,h('div',{class:'small',style:'font-weight:700'},'Pays for'),h('div',{class:'small'},q[1])),h('div',null,h('div',{class:'small',style:'font-weight:700'},'Can’t pay for'),h('div',{class:'small'},q[2])),
+        h('div',null,h('div',{class:'small',style:'font-weight:700'},'Paperwork'),h('div',{class:'small'},q[4])),h('div',null,h('div',{class:'small',style:'font-weight:700'},'Lead time'),h('div',{class:'small'},q[5])))),
+    k==='CUL'?culVendorPanel():null,
+    f.steps.length?h('div',{class:'panel'},h('h3',null,'Steps'),list(f.steps,true)):h('div',{class:'panel'},h('h3',null,'Rules'),list(f.sec[0][1])),
+    f.watch?h('div',{class:'banner warn small'},h('b',null,'Watch out: '),f.watch):null,
+    f.build?h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn pri',onclick:()=>{ if(B.funds){ B.funds.fund=f.build; bsave(); } else S.fundPre=f.build; S.sub[isGroupStaff()?'divv_A46':'lanev_'+S.sub.lane]='A46build'; render(); }},`Start ${f.build==='O&M'?'an':'a'} ${f.build==='SMW'?'SM&W':f.build} request →`)):null);
+  return h('div',{class:'stack'},h('div',{class:'small muted'},'Pick the fund by what you’re buying: mission items → O&M, cadet food → CUL, morale → Supt’s funds, commander’s call → SM&W.'),cards,body); }
 </script>
 <script>
 /* ================= FIREBASE SIGN-IN =================
