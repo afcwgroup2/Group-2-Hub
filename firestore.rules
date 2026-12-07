@@ -75,7 +75,7 @@ service cloud.firestore {
 
     // ---------- taskers and paperwork ----------
     match /items/{id} {
-      allow read: if isAdmin() || seeItem(resource.data);
+      allow read: if isAdmin() || jointItem(id) || seeItem(resource.data);
       // taskers are posted by Group only (Group command staff, or the Group chief of that division); everything else by a writer for that unit
       allow create: if wellFormed() && iCreate()
         && (nd().t == 'task' ? (isMember() && (groupCmd() || (nd().div != 'ALL' && nd().div != 'CC' && nd().div in L('gDivs')))) : canWrite(nd().sq, nd().div));
@@ -92,11 +92,11 @@ service cloud.firestore {
 
     // ---------- each squadron's reply to a tasker ----------
     match /acks/{id} {
-      allow read: if isAdmin() || seeItem(resource.data);
-      allow create: if wellFormed() && nd().sq != 'ALL' && canWrite(nd().sq, nd().div);
+      allow read: if isAdmin() || jointAck(id) || seeItem(resource.data);
+      allow create: if wellFormed() && nd().sq != 'ALL' && (canWrite(nd().sq, nd().div) || (jointAck(id) && nd().div == 'A3' && id.split('__')[1] == nd().sq));
       // the squadron edits its answer; Group (command staff or that division's Group chief) accepts or returns it
       allow update: if wellFormed() && nd().sq == resource.data.sq && nd().div == resource.data.div
-        && (canWrite(resource.data.sq, resource.data.div) || resource.data.div in L('gDivs'));
+        && (canWrite(resource.data.sq, resource.data.div) || resource.data.div in L('gDivs') || jointAck(id));
       allow delete: if isAdmin() || canWrite(resource.data.sq, resource.data.div) || resource.data.div in L('gDivs');
     }
 
@@ -111,12 +111,16 @@ service cloud.firestore {
     }
 
     // ---------- attachments, stored in pieces (no paid file storage) ----------
-    function seeFile(d) { return d.c == 'lib' ? isMember() : (d.c == 'cal' ? seeCal(d) : seeItem(d)); }
+    // joint taskers (each Silver Training Weekend's 34 TRSS Request CONOP): the squadron A4/6 works the A3 tasker with its A3
+    function a46In(sq) { return isMember() && (sq + ':A46') in L('unitDivs'); }
+    function jointItem(id) { return id.matches('auto_stw[0-9]+_req') && isMember() && 'A46' in L('divs'); }
+    function jointAck(id) { return id.matches('auto_stw[0-9]+_req__CS[0-9]+') && a46In(id.split('__')[1]); }
+    function seeFile(d) { return d.c == 'lib' ? isMember() : (d.c == 'cal' ? seeCal(d) : (seeItem(d) || (d.c == 'item' && d.div == 'A3' && a46In(d.sq)))); }
     function fileOK(extra) {
       return isMember() && nd().own == request.auth.uid && nd().by == request.auth.uid
         && nd().keys().hasOnly(['sq', 'div', 'c', 'up', 'pub', 'by', 'own', 'at', extra])
         && nd().c in ['item', 'cal', 'lib'] && nd().up is bool && nd().pub is bool
-        && (nd().c == 'lib' ? canEditForms() : (canWrite(nd().sq, nd().div) || (nd().c == 'item' && nd().div in L('gDivs')) || (nd().c == 'cal' && isPP())));
+        && (nd().c == 'lib' ? canEditForms() : (canWrite(nd().sq, nd().div) || (nd().c == 'item' && nd().div in L('gDivs')) || (nd().c == 'item' && nd().div == 'A3' && nd().up == true && a46In(nd().sq)) || (nd().c == 'cal' && isPP())));
     }
     match /files/{id} {
       allow read: if isAdmin() || seeFile(resource.data);
@@ -148,7 +152,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.04';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07';
     }
     match /directory/{d} {
       allow read: if isMember();

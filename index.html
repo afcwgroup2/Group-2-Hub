@@ -318,7 +318,15 @@ const isPP=(m=ME())=>(m.posts||[]).includes(GROUP+':PP');
 // the divisions a Group chief follows: their own, and Group A4/6 also follows A3 (34 TRSS requests ride on the A3 CONOP taskers)
 const watchDivs=(m=ME())=>m.gDivs.includes('A46')&&!m.gDivs.includes('A3')?[...m.gDivs,'A3']:m.gDivs;
 function groupLane(d,m=ME()){ return (isGroupCmd(m)||isPP(m)||watchDivs(m).includes(d.div))&&(d.sq==='ALL'||d.sq===GROUP||d.up===true); }
+/* Joint taskers: the 34 TRSS Request CONOP for each Silver Training Weekend belongs to the squadron A3 and A4/6 together.
+   The tasker stays an A3 tasker (one answer per squadron); a squadron A4/6 can see it, answer it and upload to it. */
+const JOINT_RE=/^auto_stw\d+_req$/, JOINT_ACK_RE=/^auto_stw\d+_req__/;
+const jointDivs=t=>t&&t.div==='A3'&&JOINT_RE.test(t.id||'')?['A46']:[];
+const tDivs=t=>[t.div,...jointDivs(t)];
+function jointScopes(coll,m=ME()){ if(S.demo||isGroupCmd(m)) return []; const us=m.unitDivs.filter(x=>x.endsWith(':A46')).map(x=>x.split(':')[0]).filter(u=>!m.cmdUnits.includes(u)&&!m.unitDivs.includes(u+':A3')); if(!us.length) return [];
+  const ns=[1,2,3,4,5,6]; return coll==='items'?ns.map(n=>({_doc:'items/auto_stw'+n+'_req'})):ns.flatMap(n=>us.map(u=>({_doc:`acks/auto_stw${n}_req__${u}`}))); }
 function canSeeItem(d,m=ME()){ const {sq,div}=d;
+  if(d.id&&(JOINT_RE.test(d.id)&&m.divs.includes('A46')||JOINT_ACK_RE.test(d.id)&&m.unitDivs.includes(sq+':A46'))) return true;
   return groupLane(d,m) || m.cmdUnits.includes(sq) || m.unitDivs.includes(sq+':'+div)
     || (div==='ALL'&&m.units.includes(sq))
     || (sq==='ALL'&&(div==='ALL'||m.divs.includes(div)||m.cmdUnits.length>0)); }
@@ -424,7 +432,8 @@ function listenColl(coll,scopes,mapRef,check){
   const buckets=scopes.map(()=>new Map());
   const merge=()=>{ mapRef.clear(); buckets.forEach(b=>b.forEach((v,k)=>{ if(check(v)) mapRef.set(k,v); })); schedule(); };
   if(S.demo){ DB.listeners.push(DEMO.listen(coll,()=>{ buckets[0].clear(); DEMO.all(coll).forEach(r=>buckets[0].set(r.id,r)); merge(); })); return; }
-  scopes.forEach((sc,i)=>{ let q=FB.fs.collection(coll); for(const k in sc) q=q.where(k,'==',sc[k]); q=q.limit(600);
+  scopes.forEach((sc,i)=>{ if(sc._doc){ DB.listeners.push(FB.fs.doc(sc._doc).onSnapshot(d=>{ buckets[i].clear(); if(d.exists) buckets[i].set(d.id,DB.dec(d.id,d.data())); merge(); },e=>{ console.warn(sc._doc,e.code); })); return; }
+    let q=FB.fs.collection(coll); for(const k in sc) q=q.where(k,'==',sc[k]); q=q.limit(600);
     DB.listeners.push(q.onSnapshot(qs=>{ buckets[i].clear(); qs.docs.forEach(d=>buckets[i].set(d.id,DB.dec(d.id,d.data()))); merge(); },e=>{ console.warn(coll,sc,e.code); if(e.code==='resource-exhausted') S.quota=true; schedule(); })); }); }
 
 // transient errors (busy, offline blip) retry with growing, randomized waits; the daily quota (resource-exhausted) doesn't
@@ -491,9 +500,9 @@ document.addEventListener('visibilitychange',()=>{ if(S.demo||!S.signedIn) retur
 /* ================= BOOT ================= */
 function startData(){
   DB.stop(); S.items.clear(); S.cal.clear(); S.acks.clear();
-  listenColl('items',itemScopes(),S.items,d=>canSeeItem(d));
+  listenColl('items',[...itemScopes(),...jointScopes('items')],S.items,d=>canSeeItem(d));
   listenColl('cal',calScopes(),S.cal,d=>canSeeCal(d));
-  listenColl('acks',itemScopes(),S.acks,d=>canSeeItem(d));
+  listenColl('acks',[...itemScopes(),...jointScopes('acks')],S.acks,d=>canSeeItem(d));
   if(S.demo){ DB.listeners.push(DEMO.listen('config',()=>{ S.cfg=DEMO.cfg.site; S.forms=DEMO.cfg.forms; S.dir=DEMO.cfg.directory; S.refs=DEMO.cfg.refs; S.misc=DEMO.cfg.misc; S.inventory=DEMO.cfg.inventory; S.a3plan=DEMO.cfg.a3plan; S.divinfo={}; for(const k in DEMO.cfg) if(k.startsWith('div_')&&DEMO.cfg[k]) S.divinfo[k.slice(4)]=DEMO.cfg[k]; schedule(); })); return; }
   S.divinfo=S.divinfo||{}; need('site');
   DB.listeners.push(FB.fs.doc('directory/all').onSnapshot(s=>{ let d={}; try{ d=s.exists?JSON.parse(s.data().j||'{}'):{}; }catch(e){} d=fixShape(d); S.dir={people:(d.people||[]).filter(p=>typeof p.email==='string').map(p=>({...p,name:typeof p.name==='string'&&p.name?p.name:p.email,posts:Array.isArray(p.posts)?p.posts:[]})),staff:(Array.isArray(d.staff)?d.staff:[]).filter(x=>x&&typeof x.name==='string'&&typeof x.post==='string')}; schedule(); },e=>console.warn('dir',e.code)));
@@ -588,7 +597,7 @@ const ackStatus=(t,u)=>(ackOf(t,u)||{}).status||'';
 // units this viewer answers for on a tasker: units they actually belong to and can act for in that division
 // a tasker to Group staff is answered only by the person(s) holding that Group job (and only the lead, if one was picked)
 const myAckUnits=t=>{ if(t.sq===GROUP){ const post=GROUP+':'+(/^P/.test(t.div)?t.div.slice(1):t.div); if(!ME().posts.includes(post)) return []; if(t.lead&&t.lead!==S.email) return []; return [GROUP]; }
-  return targetUnits(t).filter(u=>ME().units.includes(u)&&canWrite(u,t.div)); };
+  return targetUnits(t).filter(u=>ME().units.includes(u)&&tDivs(t).some(d=>canWrite(u,d))); };
 // overseer: whoever sent it, and Group staff for Group-level taskers in their lane
 const isTaskOverseer=t=>t.own===S.uid||(t.sq===GROUP?groupTargets().includes(t.div):(t.sq==='ALL'||t.up)&&taskAudiences().includes(t.div));
 function taskerDoneForMe(t){ if(t.closed) return true; const mine=myAckUnits(t);
@@ -680,7 +689,8 @@ function taskerCard(t){
   const mine=ackRowsFor(t);
   return h('div',{class:'card '+(done?'done':n!=null&&n<0?'late':n!=null&&n<=3?'soon':'')},
     h('div',{class:'row'},h('div',{class:'tt',style:'flex:1'},t.title),t.closed?h('span',{class:'chip grey'},'Complete'):null,dueChip(t.due,done)),
-    h('div',{class:'meta'},h('span',null,'From ',h('b',null,t.fromPost?postLabel(t.fromPost):'—'),t.fromName?` (${t.fromName})`:''),h('span',null,'To ',h('b',null,t.sq===GROUP?groupLabel(t.div):unitLabel(t.sq)),t.sq===GROUP?'':' · '+audLabel(t.div)),t.pocName?h('span',null,'POC: ',h('b',null,t.pocName)):t.leadName?h('span',null,'Lead: ',h('b',null,t.leadName)):null,vis.length>1?h('span',null,`${doneCount}/${vis.length} submitted`):null),
+    h('div',{class:'meta'},h('span',null,'From ',h('b',null,t.fromPost?postLabel(t.fromPost):'—'),t.fromName?` (${t.fromName})`:''),h('span',null,'To ',h('b',null,t.sq===GROUP?groupLabel(t.div):unitLabel(t.sq)),t.sq===GROUP?'':' · '+tDivs(t).map(audLabel).join(' + ')),t.pocName?h('span',null,'POC: ',h('b',null,t.pocName)):t.leadName?h('span',null,'Lead: ',h('b',null,t.leadName)):null,vis.length>1?h('span',null,`${doneCount}/${vis.length} submitted`):null),
+    jointDivs(t).length&&!/^Joint tasker/.test(t.details||'')?h('div',{class:'banner info small',style:'margin:0'},h('b',null,'Joint tasker: '),'the squadron A3 and A4/6 own it together, and either can submit.'):null,
     t.details?h('div',{class:'preline small'},t.details):null,
     (t.link||t.file)?h('div',{class:'row'},linkChip(t.link),fileChip(t.file)):null,
     groupView&&vis.length>1?h('div',{class:'sqgrid'},vis.map(u=>{ const a=ackOf(t,u)||{}; return h('div',{class:'sq '+(a.status||''),title:a.note||''},u,h('small',null,ST_LABEL[a.status||''])); })):null,
@@ -705,26 +715,31 @@ function answersList(t,units){ const l=units.map(u=>[u,ackOf(t,u)]).filter(([u,a
           a.status!=='Accepted'?h('button',{class:'btn sm ok',onclick:()=>reviewAck(t,a,'Accepted',rv.note.trim())},'Accept'):null):null); }))); }
 function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak_'+t.id+u; const ed=S.edit[k]||(S.edit[k]={note:a.note||'',link:a.link||'',ok:!!a.confirmed});
   const base={...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id};
-  const auto=t.sq===GROUP; // a tasker to a Group job is complete the moment its holder submits it: no review step
-  const save=async(status,extra={})=>{ if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
+  // Only a submission with a document (a file or a link) waits for review by Group (the division chief, Exec or command staff).
+  // Anything else, and any tasker to a Group job, is complete the moment it is submitted.
+  const hasDoc=()=>filesOf(a).length>0||!!ed.link.trim();
+  const autoAcc=()=>t.sq===GROUP||!hasDoc();
+  const save=async(status,extra={})=>{ const auto=autoAcc(); if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
     await putRec('acks',{...base,files:filesOf(a),file:null,...extra,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
   const addFiles=async list=>{ const out=filesOf(a); for(const f of list){ const up=await uploadFile(f,{sq:u,div:t.div,c:'item',up:true}); if(up) out.push(up); } await save(st||'Working',{files:out}); };
+  const auto=t.sq===GROUP, noReview=autoAcc();
   const locked=st==='Accepted'||(auto&&st==='Done');
   return h('div',{class:'ackbox'},h('div',{class:'row'},h('b',{style:'min-width:46px'},u),stChip(st,t.due&&daysTo(t.due)<0),h('b',{class:'small'},ST_LABEL[st]),h('span',{class:'spacer'}),a.who?h('span',{class:'small muted'},`${a.who}${a.when?' · '+fmtShort(localDay(a.when)):''}`):null),
     st==='Returned'?h('div',{class:'banner bad small',style:'margin:0'},h('b',null,'Returned by '+(a.reviewer||'Group')+': '),a.reviewNote||'See the tasker.',' Fix it and submit again.'):null,
-    locked?h('div',{class:'banner ok small',style:'margin:0'},h('b',null,auto?'Complete':'Accepted'),a.reviewer?' by '+a.reviewer:'',a.reviewNote?': '+a.reviewNote:''):null,
+    locked?h('div',{class:'banner ok small',style:'margin:0'},h('b',null,auto||!a.reviewer?'Complete':'Accepted'),a.reviewer?' by '+a.reviewer:'',a.reviewNote?': '+a.reviewNote:''):null,
     locked&&t.confirm&&a.confirmed?h('div',{class:'small'},'✓ Confirmed: ',t.confirm):null,
     locked?h('div',{class:'row'},a.note?h('div',{class:'small preline grow'},a.note):null,linkChip(a.link),filesOf(a).map(fileChip)):
     h('div',{class:'stack',style:'gap:8px'},
       h('div',{class:'fgrid'},h('label',{class:'f wide'},auto?'Notes (optional)':'Information for Group',h('textarea',{rows:2,placeholder:'Answer, numbers, or what you did',oninput:e=>ed.note=e.target.value},ed.note)),
-        h('label',{class:'f'},'Link (optional)',h('input',{type:'url',placeholder:'https://',value:ed.link,oninput:e=>ed.link=e.target.value})),
+        h('label',{class:'f'},'Link (optional)',h('input',{type:'url',placeholder:'https://',value:ed.link,oninput:e=>ed.link=e.target.value,onchange:()=>render()})),
         h('label',{class:'f'},'Upload files to this tasker’s folder',h('input',{type:'file',multiple:true,onchange:e=>{ const l=[...e.target.files]; if(l.length) addFiles(l); }}))),
       filesOf(a).length?h('div',{class:'row'},h('span',{class:'small muted'},'In the folder:'),filesOf(a).map(f=>h('span',{class:'row',style:'gap:2px'},fileChip(f),st!=='Done'?h('button',{class:'btn sm danger','aria-label':'Remove '+f.name,onclick:async()=>{ await deleteFile(f); await save(st,{files:filesOf(a).filter(x=>x.id!==f.id)}); }},'×'):null))):null,
       t.confirm?h('label',{class:'ck',style:'background:var(--sun-soft);padding:10px 12px;border-radius:10px'},h('input',{type:'checkbox',checked:ed.ok,onchange:e=>{ ed.ok=e.target.checked; }}),h('span',null,h('b',null,'I confirm: '),t.confirm)):null,
-      auto||t.confirm?null:h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit tasker.'),
-      h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},'Submitted. Waiting on Group.'):null,
+      auto||t.confirm?null:h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit for review.'),
+      st!=='Done'&&!auto?h('div',{class:'small muted'},noReview?'No document attached, so this is marked complete when you submit.':'📎 A document is attached, so this goes to Group (the division chief or Exec) for review.'):null,
+      h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},'Submitted. Waiting on Group review.'):null,
         h('button',{class:'btn sm',onclick:()=>save(st==='Done'?'Working':st||'Working')},st==='Done'?'Withdraw to edit':'Save'),
-        st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>{ if(t.confirm&&!ed.ok) return toast('Tick the box to confirm first.'); save('Done',t.confirm?{confirmed:true}:{}); }},auto?'Submit and mark complete':'Submit tasker'):null))); }
+        st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>{ if(t.confirm&&!ed.ok) return toast('Tick the box to confirm first.'); save('Done',t.confirm?{confirmed:true}:{}); }},noReview?'Submit and mark complete':'Submit for review'):null))); }
 function myPostFor(u,div){ const m=ME(); return m.posts.find(p=>p.startsWith(u+':')&&(CMD_CODES.includes(p.split(':')[1])||p.split(':')[1]===div))||m.posts.find(p=>p.startsWith(GROUP+':'))||m.posts[0]||''; }
 function taskerForm(old,preset){
   const st=S.edit.tk&&S.edit.tk._for===(old&&old.id)?S.edit.tk:(S.edit.tk=old?{...old,_for:old.id}:{_for:undefined,title:'',details:'',due:'',sq:writeUnits()[0]||'',div:'',link:'',...(preset||{})});
@@ -1308,17 +1323,17 @@ function builderFunds(){
 const FORMS_DEFAULT=[
   {id:'mfr',home:'CMD',name:'Group MFR / Memorandum',cat:'Admin',builder:'memo',src:'',who:'Author → SEL / Commander → Group CoS → Group CC → PP (Col Habben) for the indorsement',
    what:'Any request or record that needs Group CC or PP approval: new positions, policy changes, waivers, event approvals.',
-   steps:'Open the builder (Paperwork → Build paperwork → Group MFR) and pick MEMORANDUM FOR or MEMORANDUM FOR RECORD.\nKeep it to one page when you can: purpose, background, request, then a recommendation.\nLeave the 1st Indorsement on: it prints “1st Ind, AFCW/CG02/Commander”, the decision line and the Group CC signature block.\nDownload the PDF and sign with your CAC in the signature box.\nIf it needs signatures, sign it in Adobe. Upload it to the tasker it answers and click Submit tasker.'},
+   steps:'Open the builder (Paperwork → Build paperwork → Group MFR) and pick MEMORANDUM FOR or MEMORANDUM FOR RECORD.\nKeep it to one page when you can: purpose, background, request, then a recommendation.\nLeave the 1st Indorsement on: it prints “1st Ind, AFCW/CG02/Commander”, the decision line and the Group CC signature block.\nDownload the PDF and sign with your CAC in the signature box.\nIf it needs signatures, sign it in Adobe. Upload it to the tasker it answers and click Submit for review.'},
   {id:'1206',home:'A1',name:'Award package (AF 1206)',cat:'Awards',builder:'f1206',src:'https://www.e-publishing.af.mil',who:'Supervisor → Squadron A1 / CC → Group A1 → Group CC',
    what:'Nominations for quarterly and annual cadet awards.',
-   steps:'Collect accomplishments for the award period with numbers (people, hours, percent).\nWrite each bullet as Action, Impact, Result. Watch the line counter: category headers count as lines.\nDownload the PDF and have the nominating official review it.\nIf the award needs the signed official AF Form 1206, copy the bullets into the form from e-Publishing.\nUpload it to the A1 award tasker and click Submit tasker by the suspense.'},
+   steps:'Collect accomplishments for the award period with numbers (people, hours, percent).\nWrite each bullet as Action, Impact, Result. Watch the line counter: category headers count as lines.\nDownload the PDF and have the nominating official review it.\nIf the award needs the signed official AF Form 1206, copy the bullets into the form from e-Publishing.\nUpload it to the A1 award tasker and click Submit for review by the suspense.'},
   {id:'plan',home:'A3',name:'Semester Training Plan',cat:'Training',builder:'stp',src:'',who:'Squadron A3 / CC → upload to the Semester Training Plan tasker → CG2/A3 (NLT 13 Jan 27)',
    what:'How and when the squadron gets cadets to every Pre-CULEX expectation in the Spring 2027 guidance, using the four-class approach (guidance 7.a).',
-   steps:'Click Open builder (it opens the Semester plan in your A3 workspace on My Board).\nFor every priority (2.1–2.7 and 3.1–3.9) write how you’ll train it and when.\nDescribe what each class does: no Fourth-Class approach.\nPull your training calendar from your squadron schedule.\nDownload the MFR, sign it in Adobe, upload it to the tasker and click Submit tasker.'},
+   steps:'Click Open builder (it opens the Semester plan in your A3 workspace on My Board).\nFor every priority (2.1–2.7 and 3.1–3.9) write how you’ll train it and when.\nDescribe what each class does: no Fourth-Class approach.\nPull your training calendar from your squadron schedule.\nDownload the MFR, sign it in Adobe, upload it to the tasker and click Submit for review.'},
   {id:'conops',home:'A3',name:'Silver Weekend Executive CONOP + 34 TRSS Request CONOP',cat:'Training',builder:'swe',src:'',who:'Squadron A3 → CG2/A3 one week prior (Executive CONOP); Squadron A4/6 → 34 TRSS org box 30 days prior, follow-up at 10 days, Cc Group A4/6',
    what:'The one-page Executive CONOP for each Silver Training Weekend (guidance 7.b, Attachment 3) and the 34 TRSS Request CONOP for equipment, training areas, airspace and instructors (guidance 5, Attachment 1).',
-   steps:'Click Open builder (Silver Weekend CONOP in your A3 workspace on My Board) and fill it in once.\nCheck the deadline panel: 34 TRSS request 30 days out, follow-up 10 days out, Executive CONOP 7 days out, DD 2977 by risk level.\nDownload the 34 TRSS Request CONOP and use “Copy 34 TRSS email” (it Cc’s the Group A4/6).\nDownload the Executive CONOP, sign if needed, upload it to the Silver Weekend tasker and Submit tasker.\nComplete the DD Form 2977 for every Silver Weekend event.'},
-  {id:'aar',home:'A3',name:'After Action Report (AAR)',cat:'Training',builder:'aar',src:'',who:'Squadron A3 → upload to the AAR tasker → CG2/A3',what:'The structured debrief of a training event (guidance 3.9): priorities met against the Pre-CULEX expectations, sustains, improves, safety and equipment.',steps:'In your A3 workspace on My Board open AARs (or click Write AAR on a finished schedule entry).\nMark each guidance priority trained as Met, Partial or Not met; list sustains and improves with fixes.\nDownload the MFR, sign it in Adobe if required.\nUpload it to the AAR tasker and click Submit tasker.\nUpdate your squadron’s marks on Priorities & mastery.'},
+   steps:'Click Open builder (Silver Weekend CONOP in your A3 workspace on My Board) and fill it in once.\nCheck the deadline panel: 34 TRSS request 30 days out, follow-up 10 days out, Executive CONOP 7 days out, DD 2977 by risk level.\nDownload the 34 TRSS Request CONOP and use “Copy 34 TRSS email” (it Cc’s the Group A4/6).\nDownload the Executive CONOP, sign if needed, upload it to the Silver Weekend tasker and Submit for review.\nComplete the DD Form 2977 for every Silver Weekend event.'},
+  {id:'aar',home:'A3',name:'After Action Report (AAR)',cat:'Training',builder:'aar',src:'',who:'Squadron A3 → upload to the AAR tasker → CG2/A3',what:'The structured debrief of a training event (guidance 3.9): priorities met against the Pre-CULEX expectations, sustains, improves, safety and equipment.',steps:'In your A3 workspace on My Board open AARs (or click Write AAR on a finished schedule entry).\nMark each guidance priority trained as Met, Partial or Not met; list sustains and improves with fixes.\nDownload the MFR, sign it in Adobe if required.\nUpload it to the AAR tasker and click Submit for review.\nUpdate your squadron’s marks on Priorities & mastery.'},
   {id:'f10',home:'FS',name:'Form 10 (Report of Conduct)',cat:'Discipline',builder:'f10',src:'',who:'Reporting official → Squadron First Sergeant → Squadron CC / AOC (per AFCWI 51-201)',
    what:'Documents a conduct issue for the awarding official.',
    steps:'Stick to facts: what happened, when, who was involved and any corrective action already taken.\nAttach an MFR if the narrative needs more room.\nDownload the filled AFCW IMT 10 and route it the way your First Sergeant directs.\nTrack it in the Paperwork tracker under First Sergeant. Ask your shirt whether to attach the form or only log it.'},
@@ -1339,7 +1354,7 @@ const FORMS_DEFAULT=[
    steps:'Use your squadron’s eSSS template (CS-12 cadets: the One Stop Shop builder).\nRoute it at least two weeks before the event.\nIf a tasker asks for it, upload it there and submit.'},
   {id:'funds',home:'A46',name:'Funds request (CUL, O&M, SMW)',cat:'A4/6',builder:'funds',src:'',who:'Squadron A4/6 → Squadron CC → Group A4/6 → fund manager',
    what:'Requesting money for an event or purchase from the right fund.',
-   steps:'Pick the fund that fits the purchase (Group A4/6 keeps the current rules for each fund).\nGet a quote or itemized estimate.\nFill in the funds request builder on the A4/6 page: fund, purpose, line items and justification. The total adds itself up.\nSign it in Adobe, upload it to the funds tasker and click Submit tasker.\nKeep receipts. Group A4/6 will ask for them after the event.'}];
+   steps:'Pick the fund that fits the purchase (Group A4/6 keeps the current rules for each fund).\nGet a quote or itemized estimate.\nFill in the funds request builder on the A4/6 page: fund, purpose, line items and justification. The total adds itself up.\nSign it in Adobe, upload it to the funds tasker and click Submit for review.\nKeep receipts. Group A4/6 will ask for them after the event.'}];
 const formsList=()=>(need('forms'),S.forms&&Array.isArray(S.forms.list)&&S.forms.list.length)?S.forms.list:FORMS_DEFAULT;
 /* Each form card lives on one page: its division's A-Staff page, or Squadron Commander (home 'CMD'). The Group chief of that
    division (or Group command staff, or a site admin) keeps it current. */
@@ -1487,7 +1502,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.12.04';
+const SITE_VERSION='2026.12.07';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }
@@ -1605,17 +1620,12 @@ function divInfoPanel(c,title){ const info=divInfo(c); const ed=S.edit['di_'+c];
     info.updated&&!ed?h('div',{class:'small muted',style:'margin-top:8px'},`Updated ${fmtShort(localDay(info.updated))}${info.by?' by '+info.by:''}`):null); }
 function rosterStrip(c){ const ppl=S.dir.people||[]; const pc=c==='COS'?'CoS':c; const who=u=>ppl.filter(p=>(p.posts||[]).includes(u+':'+pc)).map(p=>p.name).join(', ');
   return h('div',{class:'roster'},UNITS().map(u=>{ const n=who(u); return h('div',{class:'rs'+(n?'':' vac')},h('b',null,u===GROUP?'Group':u),h('span',null,n||'Vacant')); })); }
-// grid of every Group tasker × CS11–CS20 for people who oversee more than one squadron
-function trackerGrid(list){ const open=list.filter(t=>!t.closed&&t.sq==='ALL'&&isTaskOverseer(t)).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9')); if(!open.length) return null;
-  return h('div',{class:'stack',style:'gap:6px'},h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,h('th',null,'Tasker'),h('th',null,'Due'),SQS().map(u=>h('th',{style:'text-align:center'},u)))),
-    h('tbody',null,open.map(t=>h('tr',null,h('td',null,h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},t.title)),h('td',{class:'mono small',style:'white-space:nowrap'},t.due?fmtShort(t.due):'—'),
-      SQS().map(u=>{ const st=ackStatus(t,u); const a=ackOf(t,u)||{}; return h('td',{style:'text-align:center',title:`${ST_LABEL[st]}${a.note?' · '+a.note:''}`},stChip(st,t.due&&daysTo(t.due)<0&&!isDoneSt(st)),filesOf(a).length?h('span',{class:'small'},' 📎'):null); })))))),
-    h('div',{class:'small muted'},'✓ accepted · ↑ submitted, needs review · … working · ↩ returned · — not started (red when late) · 📎 has files. Click a tasker to review submissions.')); }
 function taskerSection(list,preset,emptyMsg){
   const [f,fSeg]=seg('tkf',[['open','Open'],['done','Done'],['all','All']],'open');
   const l=list.filter(t=>f==='all'||(f==='open'?!taskerDoneForMe(t):taskerDoneForMe(t))).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));
   const can=taskUnits().some(u=>canCreateTask(u,preset.div));
-  return h('div',{class:'stack'},trackerGrid(list),h('div',{class:'row'},fSeg,h('span',{class:'spacer'}),can?h('button',{class:'btn pri',onclick:()=>{ S.edit.tk=null; openDialog(()=>taskerForm(null,preset)); }},'+ Post a tasker'):null),
+  const trk=list.filter(t=>!t.closed&&t.sq==='ALL'&&isTaskOverseer(t));
+  return h('div',{class:'stack'},trk.length?trackerGrid(trk):null,h('div',{class:'row'},fSeg,h('span',{class:'spacer'}),can?h('button',{class:'btn pri',onclick:()=>{ S.edit.tk=null; openDialog(()=>taskerForm(null,preset)); }},'+ Post a tasker'):null),
     l.length?h('div',{class:'stack',style:'gap:10px'},l.map(taskerCard)):emptyState(f==='open'?emptyMsg:'Nothing here.')); }
 function paperList(l,empty){ l=l.slice().sort((a,b)=>String(b.k||'').localeCompare(String(a.k||'')));
   return l.length?h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Document','Unit','Kind','Status','Next step'].map(x=>h('th',null,x)))),
@@ -1647,10 +1657,10 @@ VIEWS.astaff=function(){
   const isCmd=DUTY_CMD.some(x=>x[0]===c);
   const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','How each fund works'],['A46build','Funds request builder']]};
   const [v,vSeg]=seg('divv_'+c,[['tasks','Tasker tracker'],...(tools[c]||[]),...(isCmd?[]:[['lib','Library']])],'tasks');
-  const tlist=taskers().filter(t=>c==='CC'?(t.div==='CC'||t.div==='ALL')&&t.sq!==GROUP:t.div===c&&(!isCmd||t.sq!==GROUP));
+  const tlist=taskers().filter(t=>c==='CC'?(t.div==='CC'||t.div==='ALL')&&t.sq!==GROUP:tDivs(t).includes(c)&&(!isCmd||t.sq!==GROUP));
   const openN=tlist.filter(t=>!taskerDoneForMe(t)).length;
   return h('div',{class:'stack'},
-    h('div',{class:'divtabs',role:'tablist'},tabs.map(([k,l])=>{ const n=taskers().filter(t=>t.div===k&&!taskerDoneForMe(t)&&myAckUnits(t).length).length;
+    h('div',{class:'divtabs',role:'tablist'},tabs.map(([k,l])=>{ const n=taskers().filter(t=>tDivs(t).includes(k)&&!taskerDoneForMe(t)&&myAckUnits(t).length).length;
       return h('button',{type:'button',role:'tab','aria-selected':String(k===c),style:`--dc:${divColor(k)}`,onclick:()=>{ S.sub.div=k; ls('sub',S.sub); render(); }},l,n?h('span',{class:'badge'},n):null); })),
     h('div',{class:'divhero',style:`--dc:${divColor(c)}`},h('div',{class:'row',style:'align-items:flex-end'},h('div',{style:'flex:1;min-width:220px'},h('div',{class:'eyebrow'},isCmd?'Duty · squadron command':'Duty · A-Staff'),h('h2',{class:'pg',style:'margin:0'},isCmd?audLabel(c):divLabel(c)),
         h('div',{class:'small',style:'opacity:.85'},`${plural(openN,'open tasker')} · ${plural(ackList().filter(a=>a.div===c&&a.status==='Done').length,'submission')} to review`)),vSeg),
@@ -2042,7 +2052,7 @@ function taskerPicker(pdf){ const want=({'Semester Training Plan':/^stp$/,'Execu
     l.length?h('ul',{class:'list'},l.map(t=>h('li',null,h('div',{class:'grow'},match(t)?h('span',{class:'chip ok',style:'margin-right:6px'},'Matches'):null,h('b',null,t.title),h('div',{class:'small muted'},`${myAckUnits(t).join(', ')} · ${divLabel(t.div)} · ${t.due?'due '+fmtShort(t.due):'no suspense'}`)),
       h('button',{class:'btn sm',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)))},'Open tasker'),
       h('button',{class:'btn sm pri',onclick:async()=>{ const u=myAckUnits(t)[0]; const f=await uploadFile(new File([pdf.blob],pdf.fn,{type:'application/pdf'}),{sq:u,div:t.div,c:'item',up:true}); if(!f) return; const a=ackOf(t,u)||{};
-        await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:a.status&&a.status!=='Returned'?a.status:'Working',files:[...filesOf(a),f],file:null,who:myName(),when:new Date().toISOString()}); toast('Uploaded. Open the tasker and click Submit tasker.'); openDialog(()=>taskerCard(S.items.get(t.id))); }},'Upload this copy')))):emptyState('You have no open taskers to upload to. Group posts taskers on each A-Staff page.')); }
+        await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:a.status&&a.status!=='Returned'?a.status:'Working',files:[...filesOf(a),f],file:null,who:myName(),when:new Date().toISOString()}); toast('Uploaded. Open the tasker and click Submit for review.'); openDialog(()=>taskerCard(S.items.get(t.id))); }},'Upload this copy')))):emptyState('You have no open taskers to upload to. Group posts taskers on each A-Staff page.')); }
 // where a builder lives
 function openBuilder(k){ if(!isGroupStaff()&&['stp','swe','aar','tplan','plan','funds'].includes(k)){ const lane=k==='funds'?'A46':'A3'; return goLane(lane,({tplan:'stp',plan:'stp',funds:'A46build'})[k]||k); }
   if(['stp','swe','aar','tplan','plan'].includes(k)){ S.sub.div='A3'; S.sub['divv_A3']=({tplan:'stp',plan:'stp'})[k]||k; go('astaff'); } else if(k==='f724'||k==='fb'){ S.sub.doc='f724'; go('paper',{pv:'build'}); } else if(k==='funds'){ S.sub.div='A46'; S.sub['divv_A46']='A46build'; go('astaff'); } else { S.sub.doc=k; go('paper',{pv:'build'}); } }
@@ -2550,13 +2560,13 @@ VIEWS.tasks=function(){ if(!groupTaskersVisible()) return sqTaskerUnits().length
 const TRK={Accepted:['✓','#17975F','#fff','Accepted'],Done:['✓','#D6F0E2','#17975F','Submitted, waiting on Group'],Returned:['↩','#FCE3CF','#B85C00','Returned'],late:['✗','#C8412D','#fff','Not in, overdue'],open:['✗','#FBE4E0','#C8412D','Not in yet']};
 function trkCell(t,u){ const st=ackStatus(t,u); const k=st==='Accepted'||st==='Done'||st==='Returned'?st:(t.due&&daysTo(t.due)<0&&!t.closed?'late':'open'); const [ic,bg,fg,lab]=TRK[k];
   return h('td',{style:'text-align:center;padding:6px 4px'},h('button',{type:'button',title:`${u}: ${lab}${st==='Working'?' (working on it)':''}`,'aria-label':`${u}: ${lab}`,style:`all:unset;cursor:pointer;display:inline-block;width:30px;height:30px;line-height:30px;border-radius:15px;font-weight:800;font-size:16px;text-align:center;background:${bg};color:${fg}`,onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},ic)); }
-function trackerGrid(l,addBtn){ const units=SQS(); const done=t=>u=>isDoneSt(ackStatus(t,u));
+function trackerGrid(l,addBtn){ l=[...l].sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999')||String(a.title).localeCompare(String(b.title))); const units=SQS(); const done=t=>u=>isDoneSt(ackStatus(t,u));
   return h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Squadron tracker'),addBtn),
     h('div',{class:'row small',style:'gap:14px;margin:6px 0 4px'},[['Accepted','Accepted'],['Done','Submitted'],['open','Not in yet'],['late','Overdue'],['Returned','Returned']].map(([k,lb])=>h('span',{class:'row',style:'gap:6px'},h('span',{style:`display:inline-block;width:22px;height:22px;line-height:22px;border-radius:11px;text-align:center;font-weight:800;background:${TRK[k][1]};color:${TRK[k][2]}`},TRK[k][0]),lb))),
     h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},
       h('thead',null,h('tr',null,h('th',null,'Tasker'),h('th',null,'Due'),...units.map(u=>h('th',{style:'text-align:center;padding:6px 2px'},u.replace('CS',''))),h('th',{style:'text-align:center'},'In'))),
       h('tbody',null,l.map(t=>{ const tu=targetUnits(t); const n=tu.filter(done(t)).length;
-        return h('tr',null,h('td',{style:'min-width:220px'},h('button',{class:'linkbtn',style:'text-align:left;font-weight:700',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},t.title),h('div',{class:'small muted'},audLabel(t.div)+(t.pocName?' · POC '+t.pocName:''))),
+        return h('tr',null,h('td',{style:'min-width:220px'},h('button',{class:'linkbtn',style:'text-align:left;font-weight:700',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},t.title),h('div',{class:'small muted'},tDivs(t).map(audLabel).join(' + ')+(t.pocName?' · POC '+t.pocName:''))),
           h('td',null,dueChip(t.due,t.closed||n===tu.length)),
           ...units.map(u=>tu.includes(u)?trkCell(t,u):h('td',{style:'text-align:center;color:var(--muted)'},'·')),
           h('td',{style:'text-align:center;font-weight:700;color:'+(n===tu.length?'#17975F':'var(--ink)')},`${n}/${tu.length}`)); })),
@@ -2569,7 +2579,7 @@ function trackerGrid(l,addBtn){ const units=SQS(); const done=t=>u=>isDoneSt(ack
    and the AAR. Each has a fixed id, so it is posted once; Group A3 edits or closes it like any tasker. */
 function trainingTaskers(){ const out=[{key:'stp',title:'Spring 2027 Semester Training Plan',due:'2027-01-13',details:'Build it in your A3 lane › Semester plan: commander’s intent, then how and when for every training priority, using the four-class approach. Download the MFR, have your Squad Com sign it, and upload the signed PDF here (Guidance 7.a).'}];
   STW_LIST().forEach(w=>{ const r=stwRange(w), n=w.n;
-    out.push({key:`stw${n}_req`,title:`STW #${n} (${r}): 34 TRSS Request CONOP`,due:w.req,details:'Due 30 days before the weekend. Build it in your A3 lane › Silver Weekend CONOP (Download 34 TRSS Request CONOP), email it to the 34 TRSS org box (USAFACW.34TRSS.ORGBOX@us.af.mil) with Group A4/6 copied, and upload it here. Group A3 and Group A4/6 both track this.'},
+    out.push({key:`stw${n}_req`,title:`STW #${n} (${r}): 34 TRSS Request CONOP`,due:w.req,details:'Joint tasker: the squadron A3 and A4/6 own it together, and either can submit. Due 30 days before the weekend. Build it in your A3 lane › Silver Weekend CONOP (Download 34 TRSS Request CONOP), email it to the 34 TRSS org box (USAFACW.34TRSS.ORGBOX@us.af.mil) with Group A4/6 copied, and upload it here. Group A3 and Group A4/6 both track this.'},
       {key:`stw${n}_coord`,title:`STW #${n} (${r}): coordination email to 34 TRSS`,due:w.coord,details:'Due 10 days before the weekend. Follow up with 34 TRSS to confirm the equipment, areas and instructors you requested, Group A4/6 copied. Tick the box to confirm you sent it, then Submit.',confirm:'we sent the coordination email to 34 TRSS with Group A4/6 copied.'},
       {key:`stw${n}_exec`,title:`STW #${n} (${r}): Executive CONOP to CG2/A3`,due:w.exec,details:'Due 7 days before the weekend. One page (Attachment 3 format): intent, approach, sequence of activities, resources and coordination. Build it in your A3 lane › Silver Weekend CONOP and upload it here.'},
       {key:`stw${n}_2977`,title:`STW #${n} (${r}): DD Form 2977 risk assessment`,due:addDays(w.start,-7),details:'A DD 2977 for every event that weekend, routed by risk level (Low: PP Sq/CC, 3 duty days; Medium: PP Gp/CC, 5 duty days; High or Very High: Commandant, 7 duty days). Upload the signed 2977s here.'},
