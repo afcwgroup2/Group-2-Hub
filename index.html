@@ -592,7 +592,10 @@ function returnedToMe(){ if(!S.signedIn) return []; return ackList().filter(a=>a
 const taskers=()=>[...S.items.values()].filter(x=>x.t==='task');
 const papers=()=>[...S.items.values()].filter(x=>x.t==='paper');
 const targetUnits=t=>t.sq==='ALL'?SQS():[t.sq];
-const ackOf=(t,u)=>S.acks.get(t.id+'__'+u);
+// A training tasker (a document) that was closed with nothing attached isn't done: it reads as open again so the squadron
+// attaches the document. Plans Group A3 prescribed are the exception (Group closed those itself).
+const ackOf=(t,u)=>{ const a=S.acks.get(t.id+'__'+u); if(!a||!t||!t.auto||t.confirm||t.sq===GROUP) return a;
+  if(['Done','Accepted'].includes(a.status)&&!filesOf(a).length&&!String(a.link||'').trim()&&!/^Prescribed by Group/.test(a.note||'')) return {...a,status:'',emptyClose:true}; return a; };
 const ackStatus=(t,u)=>(ackOf(t,u)||{}).status||'';
 // units this viewer answers for on a tasker: units they actually belong to and can act for in that division
 // a tasker to Group staff is answered only by the person(s) holding that Group job (and only the lead, if one was picked)
@@ -718,8 +721,10 @@ function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak
   // Only a submission with a document (a file or a link) waits for review by Group (the division chief, Exec or command staff).
   // Anything else, and any tasker to a Group job, is complete the moment it is submitted.
   const hasDoc=()=>filesOf(a).length>0||!!ed.link.trim();
-  const autoAcc=()=>t.sq===GROUP||!hasDoc();
-  const save=async(status,extra={})=>{ const auto=autoAcc(); if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
+  // training taskers (plans, CONOPs, 2977s, AARs) are documents: they can't be submitted empty and always go to review
+  const needDoc=!!t.auto&&!t.confirm&&t.sq!==GROUP;
+  const autoAcc=()=>!needDoc&&(t.sq===GROUP||!hasDoc());
+  const save=async(status,extra={})=>{ if(status==='Done'&&needDoc&&!hasDoc()) return toast('Attach the document first (upload the file or paste its link).'); const auto=autoAcc(); if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
     await putRec('acks',{...base,files:filesOf(a),file:null,...extra,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
   const addFiles=async list=>{ const out=filesOf(a); for(const f of list){ const up=await uploadFile(f,{sq:u,div:t.div,c:'item',up:true}); if(up) out.push(up); } await save(st||'Working',{files:out}); };
   const auto=t.sq===GROUP, noReview=autoAcc();
@@ -736,7 +741,8 @@ function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak
       filesOf(a).length?h('div',{class:'row'},h('span',{class:'small muted'},'In the folder:'),filesOf(a).map(f=>h('span',{class:'row',style:'gap:2px'},fileChip(f),st!=='Done'?h('button',{class:'btn sm danger','aria-label':'Remove '+f.name,onclick:async()=>{ await deleteFile(f); await save(st,{files:filesOf(a).filter(x=>x.id!==f.id)}); }},'×'):null))):null,
       t.confirm?h('label',{class:'ck',style:'background:var(--sun-soft);padding:10px 12px;border-radius:10px'},h('input',{type:'checkbox',checked:ed.ok,onchange:e=>{ ed.ok=e.target.checked; }}),h('span',null,h('b',null,'I confirm: '),t.confirm)):null,
       auto||t.confirm?null:h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit for review.'),
-      st!=='Done'&&!auto?h('div',{class:'small muted'},noReview?'No document attached, so this is marked complete when you submit.':'📎 A document is attached, so this goes to Group (the division chief or Exec) for review.'):null,
+      a.emptyClose?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'Reopened: '),'this was submitted with nothing attached. Upload the document and submit it again.'):null,
+      st!=='Done'&&!auto?h('div',{class:'small muted'},needDoc&&!hasDoc()?'This tasker needs the document itself. Upload the file (or paste a link to it), then submit it for review.':noReview?'No document attached, so this is marked complete when you submit.':'📎 A document is attached, so this goes to Group (the division chief or Exec) for review.'):null,
       h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},'Submitted. Waiting on Group review.'):null,
         h('button',{class:'btn sm',onclick:()=>save(st==='Done'?'Working':st||'Working')},st==='Done'?'Withdraw to edit':'Save'),
         st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>{ if(t.confirm&&!ed.ok) return toast('Tick the box to confirm first.'); save('Done',t.confirm?{confirmed:true}:{}); }},noReview?'Submit and mark complete':'Submit for review'):null))); }
@@ -1896,6 +1902,7 @@ function builderSWE(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
       d.windchill!==''&&d.windchill!=null?h('div',{class:'banner '+(+d.windchill<=15?'bad':+d.windchill<=30?'warn':'ok')+' small',style:'margin:8px 0 0'},+d.windchill<=0?'Wind chill ≤ 0 °F: cancel the activity.':+d.windchill<=15?'Wind chill ≤ 15 °F: modify the activity (1 hour outside, 20 minutes re-warm).':+d.windchill<=25?'Wind chill ≤ 25 °F: provide/wear additional protective clothing.':+d.windchill<=30?'Wind chill ≤ 30 °F: be aware of potential cold injury.':'No cold-weather restriction. Still stop for lightning within 5 NM, heavy precipitation or sustained wind over 25 kt.'):null),
     h('div',{class:'row'},downloadRow('Download Executive CONOP',()=>buildExecConop(d),()=>`${d.unit} Executive CONOP - ${d.event||'Silver Weekend'}.pdf`,'Executive CONOP',()=>`${d.unit} Executive CONOP`),
       h('button',{class:'btn',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildTrssConop(d); const blob=new Blob([await doc.save()],{type:'application/pdf'}), fn=`${d.unit} 34 TRSS Request CONOP - ${d.event||'event'}.pdf`; saveBlob(blob,fn); toast('34 TRSS Request CONOP downloaded'); S.lastPdf={blob,fn,kind:'Request CONOP',title:`${d.unit} Request CONOP`}; render(); openDialog(()=>taskerPicker(S.lastPdf)); }catch(e){ console.error(e); toast('Couldn’t build it: '+e.message); } b.disabled=false; }},'Download 34 TRSS Request CONOP'),
+      W&&S.items.has(`auto_stw${W.n}_req`)&&myAckUnits(S.items.get(`auto_stw${W.n}_req`)).includes(d.unit)?h('button',{class:'btn pri',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildTrssConop(d); const blob=new Blob([await doc.save()],{type:'application/pdf'}), fn=`${d.unit} 34 TRSS Request CONOP - ${d.event||'event'}.pdf`; await submitPdfToTasker(`auto_stw${W.n}_req`,d.unit,blob,fn,{plan:JSON.parse(JSON.stringify(d))}); }catch(e){ console.error(e); toast('Couldn’t submit it: '+e.message); } b.disabled=false; }},`Submit Request CONOP to the STW #${W.n} tasker`):null,
       h('button',{class:'btn',onclick:async()=>{ try{ await navigator.clipboard.writeText(email); toast('Email copied. Attach the 34 TRSS CONOP and send.'); }catch(e){ S.edit.swemail=!S.edit.swemail; render(); } }},'Copy 34 TRSS email')),
     S.edit.swemail?h('textarea',{rows:12,readonly:true,onfocus:e=>e.target.select()},email):null); }
 async function buildTrssConop(d){ const doc=await PDFLib.PDFDocument.load(await fetchBytes('trss_conop.pdf')); const form=doc.getForm(); const F=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
@@ -2041,6 +2048,11 @@ function refForm(old){ const st=S.edit.rf||(S.edit.rf=old?{...old}:{id:uid(),cat
       h('label',{class:'f wide'},'Upload the PDF (up to 4 MB)',st.file?h('div',{class:'row'},fileChip(st.file),h('button',{class:'btn sm danger',type:'button',onclick:()=>{ st.file=null; render(); }},'Remove')):null,h('input',{type:'file',onchange:e=>{ st._newFile=e.target.files[0]||null; }}))),
     h('div',{class:'small muted'},'Bigger than 4 MB? Put it in Teams/SharePoint and paste the link.'),
     h('div',{class:'row'},old?confirmBtn('Delete',async()=>{ await putConfig('refs',{list:refsList().filter(x=>x.id!==old.id)}); S.edit.rf=null; closeDialog(); }):null,h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.rf=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:save},'Save'))); }
+// Tasker folders that belong to a Silver Training Weekend are filed together under that weekend
+const stwOfTask=t=>{ const m=/^auto_stw(\d+)_/.exec(t.id||''); return m?+m[1]:0; };
+function tfGroups(tf,list){ const other=tf.filter(f=>!stwOfTask(f.t)), ns=[...new Set(tf.map(f=>stwOfTask(f.t)).filter(Boolean))].sort((a,b)=>a-b);
+  return h('div',{class:'stack',style:'gap:6px'},other.length?list(other):null,ns.map(n=>{ const w=STW_LIST().find(x=>x.n===n), l=tf.filter(f=>stwOfTask(f.t)===n), cnt=l.reduce((a,f)=>a+f.files.length,0);
+    return h('details',{class:'box sub',open:S.sub.fq?true:null},h('summary',null,'📁 ',`Silver Training Weekend #${n}`,w?h('span',{class:'small muted',style:'font-weight:400'},`  ${w.label||(fmtShort(w.start)+(w.end&&w.end!==w.start?' – '+fmtShort(w.end):''))} · ${plural(cnt,'file')}`):null),list(l.sort((a,b)=>(a.t.due||'').localeCompare(b.t.due||'')))); })); }
 // Unit → Division → Tasker folders. onlyDiv limits it to one division (used on each A-Staff page).
 /* Folders: Unit → Division → (files stored straight into the folder, then one sub-folder per tasker). Every folder a
    person can see is shown, empty or not, so people can store files in it directly. Command-level taskers (Squad Coms,
@@ -2075,9 +2087,9 @@ function folderTree(onlyDiv){ const q=norm(S.sub.fq||''); const dl=onlyDiv?[].co
         h('div',{class:'row',style:'margin:6px 0'},h('span',{class:'spacer'}),canWrite(u,x.c)?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.sf=null; openDialog(()=>storeForm(u,x.c)); }},'⬆ Store a file here'):null),
         x.sf.length?h('ul',{class:'list'},x.sf.map(f=>h('li',null,h('span',{class:'docicon'},/\.(xlsx?|csv)$/i.test((f.file&&f.file.name)||'')?'📗':f.file?'📄':'🔗'),h('div',{class:'grow'},h('b',null,f.title),f.note?h('div',{class:'small muted'},f.note):null,h('div',{class:'small muted'},`${f.who||'—'}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),
           fileChip(f.file),linkChip(f.link),canPublishPP()?h('button',{class:'btn sm',onclick:()=>{ S.edit.ppf={title:f.title,note:f.note||'',link:f.link||'',file:f.file||null,folder:ppFolderFor(x.c)}; openDialog(ppForm); }},'Publish to PP'):null,(f.own===S.uid||canWrite(u,x.c))?confirmBtn('Delete',async()=>{ if(f.file) await deleteFile(f.file); await delRec('items',f.id); }):null))):null,
-        x.tf.length?h('ul',{class:'list'},x.tf.map(f=>h('li',null,stChip(f.a.status,f.t.due&&daysTo(f.t.due)<0),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(f.t.id)||f.t))},'📂 '+f.t.title),
+        x.tf.length?tfGroups(x.tf,L=>h('ul',{class:'list'},L.map(f=>h('li',null,stChip(f.a.status,f.t.due&&daysTo(f.t.due)<0),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(f.t.id)||f.t))},'📂 '+f.t.title),
             h('div',{class:'small muted'},`Tasker · ${ST_LABEL[f.a.status||'']}${f.t.due?' · due '+fmtShort(f.t.due):''}${f.a.who?' · '+f.a.who:''}`),f.a.note?h('div',{class:'small preline'},f.a.note):null),
-          h('div',{class:'row',style:'gap:4px;justify-content:flex-end'},f.files.length?f.files.map(fileChip):h('span',{class:'small muted'},'Empty'),linkChip(f.a.link))))):null,
+          h('div',{class:'row',style:'gap:4px;justify-content:flex-end'},f.files.length?f.files.map(fileChip):h('span',{class:'small muted'},'Empty'),linkChip(f.a.link)))))):null,
         !x.sf.length&&!x.tf.length?h('p',{class:'small muted',style:'margin:4px 0'},'Empty folder.'):null)))))
     :emptyState(q?'No folders match.':'No folders with files yet.')); }
 // builders: after downloading, pick the tasker to upload it to
@@ -2090,6 +2102,11 @@ function taskerPicker(pdf){ const want=({'Semester Training Plan':/^stp$/,'Execu
       h('button',{class:'btn sm',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)))},'Open tasker'),
       h('button',{class:'btn sm pri',onclick:async()=>{ const u=myAckUnits(t)[0]; const f=await uploadFile(new File([pdf.blob],pdf.fn,{type:'application/pdf'}),{sq:u,div:t.div,c:'item',up:true}); if(!f) return; const a=ackOf(t,u)||{};
         await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:a.status&&a.status!=='Returned'?a.status:'Working',files:[...filesOf(a),f],file:null,who:myName(),when:new Date().toISOString()}); toast('Uploaded. Open the tasker and click Submit for review.'); openDialog(()=>taskerCard(S.items.get(t.id))); }},'Upload this copy')))):emptyState('You have no open taskers to upload to. Group posts taskers on each A-Staff page.')); }
+// Build a PDF and attach it straight to a squadron's tasker, submitted for review (used by the Silver Weekend builder)
+async function submitPdfToTasker(tid,u,blob,fn,extra={}){ const t=S.items.get(tid); if(!t) return toast('That tasker isn’t posted yet.');
+  const f=await uploadFile(new File([blob],fn,{type:'application/pdf'}),{sq:u,div:t.div,c:'item',up:true}); if(!f) return false; const a=ackOf(t,u)||{};
+  await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:'Done',files:[...filesOf(a).filter(x=>x.name!==fn),f],file:null,note:a.note||'Built on the Hub',who:myName(),when:new Date().toISOString(),reviewer:'',reviewNote:'',...extra});
+  toast(`Submitted to “${t.title}” for Group review`); return true; }
 // where a builder lives
 function openBuilder(k){ if(!isGroupStaff()&&['stp','swe','aar','tplan','plan','funds'].includes(k)){ const lane=k==='funds'?'A46':'A3'; return goLane(lane,({tplan:'stp',plan:'stp',funds:'funds'})[k]||k); }
   if(['stp','swe','aar','tplan','plan'].includes(k)){ S.sub.div='A3'; S.sub['divv_A3']=({tplan:'stp',plan:'stp'})[k]||k; go('astaff'); } else if(k==='f724'||k==='fb'){ S.sub.doc='f724'; go('paper',{pv:'build'}); } else if(k==='funds'){ S.sub.div='A46'; S.sub['divv_A46']='funds'; go('astaff'); } else { S.sub.doc=k; go('paper',{pv:'build'}); } }
@@ -2645,9 +2662,12 @@ function trainingTaskers(){ const out=[{key:'stp',title:'Spring 2027 Semester Tr
       {key:`stw${n}_aar`,title:`STW #${n} (${r}): after-action report`,due:addDays(w.end,7),details:'Due a week after the weekend. Build it in your A3 lane › AAR (what you trained, which priorities, sustains and improves) and upload it here.'}); });
   return out; }
 let trainPosting=false;
+const TRAIN_POC={name:'Lauren Armstrong',post:'G2:A3'};
 async function ensureTrainingTaskers(){ if(trainPosting||ensureTrainingTaskers.done||S.demo||!S.signedIn||!S.ready) return; const m=ME(); if(!(isGroupCmd(m)||m.gDivs.includes('A3'))) return;
   trainPosting=true; try{ need('a3plan'); await new Promise(r=>setTimeout(r,2500));
-    const poc=pocOptions().find(o=>o.post===GROUP+':A3'); const created=new Date().toISOString(); let n=0;
+    const poc=TRAIN_POC; const created=new Date().toISOString(); let n=0;
+    // the Group A3 Training Officer is POC for every training tasker, including ones posted before she was named
+    for(const t of taskers().filter(t=>t.auto&&t.batch==='training'&&(t.pocName!==poc.name||t.pocPost!==poc.post))){ try{ await putRec('items',{...t,pocName:poc.name,pocPost:poc.post}); }catch(e){ console.warn('poc',t.id,e); } }
     for(const x of trainingTaskers()){ const id='auto_'+x.key; if(S.items.has(id)) continue; try{ if((await FB.fs.doc('items/'+id).get()).exists) continue; }catch(e){ continue; }
       try{ await putRec('items',{id,t:'task',title:x.title,details:x.details,due:x.due,link:'',sq:'ALL',div:'A3',up:false,k:x.due,file:null,pocName:poc?poc.name:'',pocPost:poc?poc.post:'',batch:'training',auto:x.key,confirm:x.confirm||'',fromPost:GROUP+':A3',fromName:'Group A3',created,closed:false}); n++; }catch(e){ console.warn('training tasker',id,e); } }
     ensureTrainingTaskers.done=true; if(n) toast(`Posted ${plural(n,'training tasker')} to every squadron A3`); }finally{ trainPosting=false; } }
