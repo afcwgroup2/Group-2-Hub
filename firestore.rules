@@ -85,7 +85,7 @@ service cloud.firestore {
         && (resource.data.t == 'paper' ? seeItem(resource.data)
             : resource.data.t == 'task' ? (resource.data.own == request.auth.uid || groupCmd() || resource.data.div in L('gDivs'))
             // equipment requests: the squadron, or Group A4/6 approving / checking out / checking in
-            : resource.data.t == 'resv' ? (mineOrWriter() || groupCmd() || 'A3' in L('gDivs'))
+            : resource.data.t == 'resv' ? (mineOrWriter() || groupCmd() || 'A3' in L('gDivs') || 'A46' in L('gDivs'))
             : mineOrWriter());
       allow delete: if isAdmin() || (resource.data.t == 'task' ? (resource.data.own == request.auth.uid || groupCmd() || resource.data.div in L('gDivs')) : mineOrWriter());
     }
@@ -141,8 +141,8 @@ service cloud.firestore {
         || (name == 'refs' && isMember() && groupCmd())
         // Misc → Helpful files: anyone on Group staff
         || (name == 'misc' && isMember() && 'G2' in L('units'))
-        // the storage room inventory and its booking list (A3): Group A3 or Group command staff
-        || (name == 'inventory' && isMember() && (groupCmd() || 'A3' in L('gDivs')))
+        // the storage room inventory and its booking list: Group A3, Group A4/6 or Group command staff
+        || (name == 'inventory' && isMember() && (groupCmd() || 'A3' in L('gDivs') || 'A46' in L('gDivs')))
         // the A3 training plan (objectives and timeline): Group A3 chiefs or Group command staff
         || (name == 'a3plan' && isMember() && (groupCmd() || 'A3' in L('gDivs')))
         // A-Staff and Command Staff (div_CMD) libraries: the Group chief of that division, or Group command staff
@@ -152,7 +152,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07b';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07c';
     }
     match /directory/{d} {
       allow read: if isMember();

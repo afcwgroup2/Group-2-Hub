@@ -1502,7 +1502,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.12.07b';
+const SITE_VERSION='2026.12.07c';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }
@@ -1655,7 +1655,7 @@ VIEWS.astaff=function(){
   const tabs=dutyTabs(); if(!tabs.length) return emptyState('The Duty tab is for Group staff.');
   let c=S.sub.div; if(!tabs.some(d=>d[0]===c)) c=tabs[0][0];
   const isCmd=DUTY_CMD.some(x=>x[0]===c);
-  const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','Funds & vendors']]};
+  const tools={FS:[['fsw','Weekly wrap-up']],A1:[['tool','Awards']],A3:[['guide','Guidance'],['mastery','Priorities & mastery'],['sched','Schedule'],['stp','Semester plan'],['swe','Silver Weekend CONOP'],['aar','AARs'],['store','Storage room']],A46:[['funds','Funds & vendors'],['store','Storage room']]};
   const [v,vSeg]=seg('divv_'+c,[['tasks','Tasker tracker'],...(tools[c]||[]),...(isCmd?[]:[['lib','Library']])],'tasks');
   const tlist=taskers().filter(t=>c==='CC'?(t.div==='CC'||t.div==='ALL')&&t.sq!==GROUP:tDivs(t).includes(c)&&(!isCmd||t.sq!==GROUP));
   const openN=tlist.filter(t=>!taskerDoneForMe(t)).length;
@@ -1665,7 +1665,7 @@ VIEWS.astaff=function(){
     h('div',{class:'divhero',style:`--dc:${divColor(c)}`},h('div',{class:'row',style:'align-items:flex-end'},h('div',{style:'flex:1;min-width:220px'},h('div',{class:'eyebrow'},isCmd?'Duty · squadron command':'Duty · A-Staff'),h('h2',{class:'pg',style:'margin:0'},isCmd?audLabel(c):divLabel(c)),
         h('div',{class:'small',style:'opacity:.85'},`${plural(openN,'open tasker')} · ${plural(ackList().filter(a=>a.div===c&&a.status==='Done').length,'submission')} to review`)),vSeg),
       rosterStrip(c)),
-    v==='fsw'?fswGroup():v==='lib'?divLibrary(c,c==='A46'?'Funds and filing':null):v==='funds'?fundGuide():v==='A46build'?divTool('A46build'):c==='A3'&&a3Tool(v)?a3Tool(v):v==='tool'?divTool(c):v==='tasks'?taskerSection(tlist,{div:c},`No open ${isCmd?audLabel(c):divLabel(c)} taskers.`):v==='papers'?h('div',{class:'stack'},writeUnits().some(u=>u!=='ALL'&&canWrite(u,c))?h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn pri',onclick:()=>{ S.edit.pp=null; openDialog(()=>paperForm(null,{div:c,kind:(PAPER_KINDS.find(k=>k[1]===c)||['Other'])[0]})); }},'+ Submit a document')):null,paperList(papers().filter(p=>p.div===c))):divInfoPanel(c));
+    v==='fsw'?fswGroup():v==='lib'?divLibrary(c,c==='A46'?'Funds and filing':null):v==='funds'?fundGuide():v==='store'?storageRoom():v==='A46build'?divTool('A46build'):c==='A3'&&a3Tool(v)?a3Tool(v):v==='tool'?divTool(c):v==='tasks'?taskerSection(tlist,{div:c},`No open ${isCmd?audLabel(c):divLabel(c)} taskers.`):v==='papers'?h('div',{class:'stack'},writeUnits().some(u=>u!=='ALL'&&canWrite(u,c))?h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn pri',onclick:()=>{ S.edit.pp=null; openDialog(()=>paperForm(null,{div:c,kind:(PAPER_KINDS.find(k=>k[1]===c)||['Other'])[0]})); }},'+ Submit a document')):null,paperList(papers().filter(p=>p.div===c))):divInfoPanel(c));
 };
 
 /* ================= SQUADRON COMMANDER =================
@@ -2067,7 +2067,8 @@ const INV_DEFAULT=[['ifak','Military Tactical MOLLE IFAK','Tan individual first 
   ['quikclot','QuikClot Hemorrhage Control Trainer Kit','Wound-packing practice kit with a simulated limb, training gauze, and a black carrying case.',27],['protractor','GTA 5-2-12 Military Protractor','Clear coordinate-scale protractor used to plot locations and directions on military maps.',61],
   ['tccc-card','Rite in the Rain TCCC Card','Water-resistant Tactical Combat Casualty Care card for recording casualty details during training. Consumable (DD Form 1380).',11]].map(([id,name,desc,qty])=>({id,name,desc,qty,img:'inventory/'+id+'.jpg'}));
 const invCfg=()=>(need('inventory'),Object.assign)({items:INV_DEFAULT,booked:[],asOf:'30 Oct 26',poc:'C2C Patrick Denham'},S.inventory||{});
-const canRunStorage=()=>S.isAdmin||isGroupCmd()||ME().gDivs.includes('A3');
+// Group A3 and Group A4/6 both run the storage room (A4/6 tracks where the equipment goes)
+const canRunStorage=()=>S.isAdmin||isGroupCmd()||ME().gDivs.includes('A3')||ME().gDivs.includes('A46');
 const resvs=()=>[...S.items.values()].filter(x=>x.t==='resv').sort((a,b)=>(a.from||'').localeCompare(b.from||''));
 function availableQty(item,from,to,exceptId){ const I=invCfg(); return item.qty-I.booked.filter(b=>b.item===item.id&&b.rid!==exceptId&&!(b.to<from||b.from>to)).reduce((n,b)=>n+(+b.qty||0),0); }
 function storageRoom(){ const I=invCfg(); const r=S.sub.invr||(S.sub.invr={from:today(),to:today()}); const run=canRunStorage(); const u=myUnit(); const canReq=u&&u!==GROUP&&canWrite(u,'A3');
@@ -2079,12 +2080,22 @@ function storageRoom(){ const I=invCfg(); const r=S.sub.invr||(S.sub.invr={from:
       h('div',{class:'invgrid'},I.items.map(it=>{ const av=availableQty(it,r.from,r.to); return h('div',{class:'invcard'},h('img',{src:it.img||'',alt:'',loading:'lazy'}),h('div',{class:'grow'},h('b',null,it.name),h('div',{class:'small muted'},it.desc)),
         h('div',{class:'invq'},h('b',{style:av<=0?'color:var(--coral)':null},String(Math.max(0,av))),h('small',null,`of ${it.qty} free`))); })),
       h('div',{class:'small muted',style:'margin-top:8px'},'OPORD 26-007 4.A.1: book early, sign a hand receipt at pick-up, return non-consumables in the same condition, and every use needs the Cadet Squadron Commander’s approval. TCCC cards (DD 1380) are consumable.')),
+    run?storageBySquadron(l,I):null,
     h('div',{class:'panel'},h('h3',null,run?'All requests':'Your squadron’s requests'),l.length?h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['Squadron','Dates','Equipment','Event','Status',''].map(x=>h('th',null,x)))),
       h('tbody',null,l.map(x=>h('tr',null,h('td',null,h('b',null,x.sq)),h('td',{class:'mono small',style:'white-space:nowrap'},`${fmtShort(x.from)} – ${fmtShort(x.to)}`),h('td',{class:'small'},(x.lines||[]).map(li=>`${li.qty} × ${(I.items.find(i=>i.id===li.item)||{name:li.item}).name}`).join('; ')),
         h('td',{class:'small'},x.event,x.poc?h('div',{class:'muted'},x.poc):null),h('td',null,h('span',{class:'chip '+(RS[x.status]||'grey')},x.status),x.note?h('div',{class:'small muted'},x.note):null),
         h('td',null,h('div',{class:'row',style:'gap:4px;flex-wrap:nowrap'},run&&x.status==='Requested'?[h('button',{class:'btn sm ok',onclick:()=>setResv(x,'Approved')},'Approve'),h('button',{class:'btn sm danger',onclick:()=>setResv(x,'Denied')},'Deny')]:null,
           run&&x.status==='Approved'?h('button',{class:'btn sm',onclick:()=>setResv(x,'Checked out')},'Checked out (hand receipt signed)'):null,run&&x.status==='Checked out'?h('button',{class:'btn sm ok',onclick:()=>setResv(x,'Returned')},'Checked back in'):null,
           !run&&x.status==='Requested'&&canWrite(x.sq,x.div)?h('button',{class:'btn sm',onclick:()=>setResv(x,'Cancelled')},'Cancel'):null))))))):h('p',{class:'muted small'},'No requests yet.'))); }
+// what each squadron has out now, has coming, and has taken this semester (returned)
+function storageBySquadron(l,I){ const nm=id=>(I.items.find(i=>i.id===id)||{name:id}).name; const sum=xs=>{ const m=new Map(); xs.forEach(x=>(x.lines||[]).forEach(li=>m.set(li.item,(m.get(li.item)||0)+(+li.qty||0)))); return [...m].map(([k,n])=>`${n} × ${nm(k)}`).join('; '); };
+  const sqs=SQS().filter(u=>l.some(x=>x.sq===u)); const out=x=>x.status==='Checked out', soon=x=>x.status==='Approved'||x.status==='Requested', back=x=>x.status==='Returned';
+  const late=l.filter(x=>out(x)&&x.to<today());
+  return h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'By squadron'),late.length?h('span',{class:'chip bad'},`${late.length} overdue`):null),
+    sqs.length?h('div',{class:'tw',style:'margin-top:8px'},h('table',{class:'t'},h('thead',null,h('tr',null,['Squadron','Out now','Requested or approved','Returned'].map(x=>h('th',null,x)))),
+      h('tbody',null,sqs.map(u=>{ const mine=l.filter(x=>x.sq===u); const lt=mine.filter(x=>out(x)&&x.to<today());
+        return h('tr',null,h('td',null,h('b',null,u)),h('td',{class:'small'},sum(mine.filter(out))||'—',lt.length?h('div',{class:'small',style:'color:var(--coral);font-weight:700'},`Overdue since ${fmtShort(lt[0].to)}`):null),h('td',{class:'small'},sum(mine.filter(soon))||'—'),h('td',{class:'small muted'},sum(mine.filter(back))||'—')); }))))
+      :h('p',{class:'muted small'},'No squadron has requested anything yet.')); }
 async function setResv(x,status){ const I=invCfg(); let booked=I.booked.filter(b=>b.rid!==x.id);
   if(status==='Approved'||status==='Checked out'){ for(const li of x.lines||[]){ const it=I.items.find(i=>i.id===li.item); if(it&&status==='Approved'&&availableQty(it,x.from,x.to,x.id)<li.qty) return toast(`Not enough ${it.name} free for those dates.`); }
     booked=[...booked,...(x.lines||[]).map(li=>({rid:x.id,item:li.item,qty:+li.qty,from:x.from,to:x.to}))]; }
@@ -2363,7 +2374,10 @@ const rosterAll=()=>[]; // the uploaded UMD roster is retired
 const jobsAll=()=>S.demo?(DEMO.jobs||[]):ADM_R.jobs;
 const gateCode=()=>S.demo?(DEMO.code||'demo'):ADM_R.code;
 // Group A3 has two seats; Group Stan/Eval has four (Officer, Assistant Officer and two NCOICs)
-const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
+// Each squadron division (A1, A2, A3, A4/6, Stan/Eval) has a Division Chief (jobs/{post}) and an Assistant Officer (jobs/{post}#2)
+const ASST_DIVS=['A1','A2','A3','A46','SE'];
+const hasAsst=post=>{ const [u,c]=String(post).split(':'); return u!==GROUP&&ASST_DIVS.includes(c); };
+const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:hasAsst(post)||c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
 async function rosterFree(slot){ if(!slot||S.demo) return; await FB.fs.doc('jobs/'+slot).delete().catch(()=>{}); }
 async function setGateCode(code){ const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.'); const old=gateCode();
   if(S.demo){ DEMO.code=c; } else { await FB.fs.doc('gate/'+c).set({at:new Date().toISOString()}); await FB.fs.doc('secret/gate').set({code:c,at:new Date().toISOString()}); if(old&&old!==c) await FB.fs.doc('gate/'+old).delete().catch(()=>{}); ADM_R.code=c; }
@@ -2375,10 +2389,11 @@ async function syncJobs(){ clearTimeout(syncJobs.t); syncJobs.t=setTimeout(async
   for(const [post,ms] of held){ for(const m of ms){ if(jobs.some(j=>j.post===post&&j.by===m.email)) continue; const free=slotsFor(post).find(sl=>!jobs.some(j=>j.id===sl));
     if(free){ await FB.fs.doc('jobs/'+free).set({by:m.email,post,name:m.name||m.email,at:new Date().toISOString()}).catch(()=>{}); jobs.push({id:free,by:m.email,post}); } } } },1500); }
 // the person signing in claims a job: one batch writes their access record and the job record
-async function claimJob(name,code,post){ const c=normCode(code), nm=prettyName(name);
+async function claimJob(name,code,post,asst){ const c=normCode(code), nm=prettyName(name);
   if(!c) return {err:'Type the Group 2 access code.'}; if(!normName(nm)||!/\s/.test(nm)) return {err:'Type your first and last name.'}; if(!post) return {err:'Pick your unit and your job.'};
   try{ const g=await FB.fs.doc('gate/'+c).get(); if(!g.exists) return {err:'code'}; }catch(e){ return {err:e.code==='permission-denied'?'code':'net'}; }
-  const slots=slotsFor(post); let slot='';
+  // a squadron Division Chief takes the first seat and the Assistant Officer the second; elsewhere any free seat
+  const slots=hasAsst(post)?[asst?post+'#2':post]:slotsFor(post); let slot='';
   if(slots.length){ for(const sl of slots){ try{ const s=await FB.fs.doc('jobs/'+sl).get(); if(!s.exists){ slot=sl; break; } if(s.data().by===S.email){ slot=sl; break; } }catch(e){ return {err:'net'}; } } if(!slot) return {err:'taken'}; }
   const d=derive([post]), at=new Date().toISOString(); const b=FB.fs.batch();
   b.set(FB.fs.doc('members/'+S.email),{name:nm,role:'member',posts:d.posts,cmdUnits:d.cmdUnits,unitDivs:d.unitDivs,divs:d.divs,units:d.units,gDivs:d.gDivs,slot,gate:c,claimedAt:at});
@@ -2427,9 +2442,13 @@ function gatePanel(){ const code=gateCode(); const st=S.edit.gate||(S.edit.gate=
       h('div',{class:'row'},h('button',{class:'btn sm',onclick:()=>{ st.open=true; render(); }},'Change the code'))); }
 // the site's UMD: every unit and job, who claimed it, and the open jobs
 const umdJobs=()=>[...CMD.map(([c,l])=>[c,l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[c,l+' Division Chief']),['FS','First Sergeant']];
+const asstLabel=l=>l.replace('Division Chief','Assistant Officer');
 function umdPanel(){ watchRoster(); const mems=allMembers(); const units=UNITS(); const q=norm(S.sub.umdq||''); const only=S.sub.umdo||'all';
   const holders=post=>mems.filter(m=>(m.posts||[]).includes(post));
-  const rows=[]; units.forEach(u=>umdJobs().forEach(([c,l])=>{ const post=u+':'+c; const hs=holders(post); if(hs.length) hs.forEach(m=>rows.push({u,c,l,post,m})); else rows.push({u,c,l,post,m:null}); }));
+  const jobs=jobsAll(); const rows=[]; units.forEach(u=>umdJobs().forEach(([c,l])=>{ const post=u+':'+c; const hs=holders(post);
+    if(hasAsst(post)){ const isA=m=>jobs.some(j=>j.id===post+'#2'&&j.by===m.email); const ch=hs.filter(m=>!isA(m)), as=hs.filter(isA);
+      (ch.length?ch:[null]).forEach(m=>rows.push({u,c,l,post,m})); (as.length?as:[null]).forEach(m=>rows.push({u,c,l:asstLabel(l),post,m})); return; }
+    if(hs.length) hs.forEach(m=>rows.push({u,c,l,post,m})); else rows.push({u,c,l,post,m:null}); }));
   mems.filter(m=>(m.posts||[]).includes(GROUP+':PP')).forEach(m=>rows.push({u:'PP',c:'PP',l:'Permanent Party',post:GROUP+':PP',m}));
   const vis=rows.filter(r=>(only==='all'||(only==='open'?!r.m:!!r.m))&&(!q||norm(`${r.u} ${r.l} ${r.m?r.m.name+' '+r.m.email:''}`).includes(q)));
   const filled=rows.filter(r=>r.m&&r.u!=='PP').length, total=rows.filter(r=>r.u!=='PP'&&!r.m).length+filled;
@@ -2863,9 +2882,10 @@ function signInPanel(){
   if(!fbConfigured()) return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Cadet Group 2 Hub'),h('p',{class:'muted'},'This site isn’t connected to its database yet. Follow SETUP.md to create the free Firebase project and paste its settings into config.js.'),h('p',{class:'small muted'},'Meanwhile you can click around with made-up data and switch between positions to see what each person sees.'),demoBtn);
   if(FB.state==='verify') return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Use Google to sign in'),h('p',{class:'muted'},'Email-and-password sign-in has been replaced by Google sign-in. Sign out, then choose Sign in with Google.'),h('button',{class:'btn pri',style:'margin:0 auto;display:block',onclick:fbSignOut},'Sign out and use Google'));
   if(FB.state==='pending'){ const c=S.edit.claim||(S.edit.claim={name:'',code:'',unit:'',pos:'',msg:'',sent:false});
-    const isPPu=c.unit==='PP'; const post=isPPu?GROUP+':PP':(c.unit&&c.pos?c.unit+':'+c.pos:'');
-    const jobOpts=[...CMD.map(([k,l])=>[k,l]),...DIVS().filter(([k])=>k!=='FS').map(([k,l])=>[k,l+' Division Chief']),['FS','First Sergeant']];
-    const go=async()=>{ c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,c.code,post); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
+    const isPPu=c.unit==='PP'; const asst=/#A$/.test(c.pos||''); const pos=(c.pos||'').replace(/#A$/,''); const post=isPPu?GROUP+':PP':(c.unit&&pos?c.unit+':'+pos:'');
+    const sqU=c.unit&&c.unit!==GROUP; if(asst&&!sqU) c.pos=pos;
+    const jobOpts=[...CMD.map(([k,l])=>[k,l]),...DIVS().filter(([k])=>k!=='FS').flatMap(([k,l])=>sqU&&ASST_DIVS.includes(k)?[[k,l+' Division Chief'],[k+'#A',l+' Assistant Officer']]:[[k,l+' Division Chief']]),['FS','First Sergeant']];
+    const go=async()=>{ c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,c.code,post,asst&&sqU); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
       if(r.ok){ c.msg=''; toast('Welcome to the Group 2 Hub'); return; }
       c.msg=r.err==='code'?'code':r.err==='taken'?'taken':r.err==='net'?'The site couldn’t check right now. Check your connection and try again.':r.err; render(); };
     const ask=async()=>{ try{ await FB.fs.doc('requests/'+S.email).set({email:S.email,name:prettyName(c.name).slice(0,90),post,note:(c.note||'').trim().slice(0,120),uid:FB.user.uid,created:new Date().toISOString()}); c.sent=true; render(); }catch(e){ toast('Couldn’t send the request. Try again.'); } };
