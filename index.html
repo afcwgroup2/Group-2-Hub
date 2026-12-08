@@ -55,6 +55,7 @@ header.mast{position:sticky;top:0;z-index:5;background:linear-gradient(115deg,#0
 .mast .sub{font-size:12px;color:var(--mast-sub);letter-spacing:.06em;text-transform:uppercase}
 .mast .who{margin-left:auto;font-size:12px;text-align:right;color:var(--mast-sub);display:flex;flex-direction:column;align-items:flex-end;gap:4px}
 .mast .who select{background:var(--mast-hover);color:#fff;border:1px solid #3a4352;border-radius:8px;padding:3px 6px;font-size:12px;max-width:260px}
+.mast .who select option,.mast .who select optgroup{color:#111;background:#fff}
 .linkbtn{all:unset;cursor:pointer;color:var(--sky);text-decoration:underline;text-underline-offset:2px}
 .mast .linkbtn{color:var(--mast-sub)}
 .pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;white-space:nowrap}
@@ -1923,12 +1924,34 @@ async function buildTrssConop(d){ const doc=await PDFLib.PDFDocument.load(await 
   const ph=i=>[d.ph[i].t,d.ph[i].a].filter(Boolean).join(': ');
   const v={event:`${d.event||''} / ${d.unit}`,date:d.date?fmtShort(d.date)+(d.time?' '+d.time:''):'',area:d.area,cadets:String(d.cadets||''),purpose:d.purpose,intent:d.intent,endstate:d.endstate,equipment:d.equip,instructors:d.instructors,outside_support:d.outside,
     phase1:ph(0),phase2:ph(1),phase3:ph(2),map_ref:d.alt,map_notes:d.areaReq,cadet_poc:d.cpoc,cadet_contact:d.cpocC,permanent_party:d.pp,permanent_party_contact:d.ppC,additional_comments:[d.addl,d.trss==='Yes'&&d.trssDetails?'34 TRSS support: '+d.trssDetails:'',d.notes].filter(Boolean).join('\n')};
-  for(const [k,val] of Object.entries(v)){ try{ const f=form.getTextField(k); f.setText(clean(val||'')); }catch(e){ console.warn(k,e.message); } }
-  try{ form.updateFieldAppearances(F); }catch(e){} return doc; }
+  const NAMES={purpose:'Purpose',intent:'Commander’s Intent',endstate:'End State',equipment:'Equipment',instructors:'Instructors',outside_support:'Outside Support',phase1:'Phase 1',phase2:'Phase 2',phase3:'Phase 3',map_notes:'Map Notes',additional_comments:'Additional Comments',event:'Event',area:'Area',map_ref:'Map Reference',cadet_poc:'Cadet POC',cadet_contact:'Cadet POC Contact',permanent_party:'Permanent Party',permanent_party_contact:'Permanent Party Contact'};
+  const over=[];
+  for(const [k,val] of Object.entries(v)){ try{ const f=form.getTextField(k); const txt=clean(val||''); const r=f.acroField.getWidgets()[0].getRectangle(); const multi=f.isMultiline(), w=r.width-4, hgt=r.height-3;
+      // shrink the text until it fits the box (9 pt down to 5.5 pt); anything still too long goes to a continuation page
+      let z=9, fits=false, lines=[];
+      for(;z>=5.5;z-=0.25){ lines=multi?wrapText(txt,F,z,w):[txt]; fits=multi?lines.length*z*1.25<=hgt:F.widthOfTextAtSize(txt,z)<=w; if(fits) break; }
+      let out=txt; if(!fits){ z=5.5; if(multi){ const cap=Math.max(1,Math.floor(hgt/(z*1.25))); const keep=wrapText(txt,F,z,w).slice(0,cap); keep[cap-1]=(keep[cap-1]||'').replace(/\s*\S*$/,'')+' … (cont. p. 2)'; out=keep.join(' '); } else { let t=txt; while(t&&F.widthOfTextAtSize(t+'… (p. 2)',z)>w) t=t.slice(0,-1); out=t+'… (p. 2)'; } over.push([NAMES[k]||k,txt]); }
+      try{ f.setMaxLength(undefined); }catch(e){} // the blank form caps every box at 100 characters; lift it
+      if(multi) f.enableMultiline(); f.setFontSize(z); f.setText(out); }catch(e){ console.warn(k,e.message); } }
+  try{ form.updateFieldAppearances(F); }catch(e){}
+  if(over.length) await conopContinuation(doc,over,`${d.event||'Training event'} / ${d.unit}`);
+  return doc; }
+// extra page(s) that carry the full text of any section too long for its box on page 1
+async function conopContinuation(doc,list,title){ const F=await doc.embedFont(PDFLib.StandardFonts.Helvetica), B=await doc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+  const sz=doc.getPage(0).getSize(), [W,H]=sz.width>sz.height?[792,612]:[612,792]; const M=48, TW=W-2*M; let page, y;
+  const np=()=>{ page=doc.addPage([W,H]); y=H-M; page.drawText(clean(`CONOP continuation: ${title}`),{x:M,y,size:13,font:B}); y-=10; page.drawLine({start:{x:M,y},end:{x:W-M,y},thickness:1}); y-=20; };
+  np(); for(const [name,txt] of list){ if(y<M+40) np(); page.drawText(clean(name),{x:M,y,size:11,font:B}); y-=15;
+    for(const para of String(txt).split(/\n/)){ for(const l of wrapText(para,F,10,TW)){ if(y<M) np(); page.drawText(l,{x:M,y,size:10,font:F}); y-=13; } } y-=10; } }
 async function buildExecConop(d){ const W=960,Hh=540; const doc=await PDFLib.PDFDocument.create(); const F=await pdfFonts(doc); const page=doc.addPage([W,Hh]);
   const navy=PDFLib.rgb(0.05,0.17,0.48), ink=PDFLib.rgb(0.1,0.1,0.1), grey=PDFLib.rgb(0.45,0.5,0.6);
   const T=(s,x,y,o={})=>{ const f=o.f||F.h, z=o.z||9.5; page.drawText(clean(s),{x,y:Hh-y,size:z,font:f,color:o.c||ink}); };
-  const wrap=(s,x,y,w,o={})=>{ const f=o.f||F.h,z=o.z||9; const lines=wrapText(s||'',f,z,w); lines.slice(0,o.max||99).forEach((l,i)=>T(l,x,y+i*(z*1.22),{f,z,c:o.c})); return y+Math.min(lines.length,o.max||99)*(z*1.22); };
+  const over=[];
+  // text shrinks (down to 6 pt) to fit the space it has; if it still doesn't fit, the full text goes on a continuation page
+  const wrap=(s,x,y,w,o={})=>{ const f=o.f||F.h,z0=o.z||9, max=o.max||99, room=max*z0*1.22; s=clean(s||''); let z=z0, lines=wrapText(s,f,z,w);
+    while(lines.length*z*1.22>room+0.01&&z>6){ z-=0.25; lines=wrapText(s,f,z,w); }
+    const cap=Math.max(1,Math.floor((room+0.01)/(z*1.22)));
+    if(lines.length>cap){ lines=lines.slice(0,cap); lines[cap-1]=lines[cap-1].replace(/\s*\S*$/,'')+' … (cont. p. 2)'; over.push(o.label?[o.label,s]:[s.split(':')[0],s.slice(s.indexOf(':')+1).trim()]); }
+    lines.forEach((l,i)=>T(l,x,y+i*(z*1.22),{f,z,c:o.c})); return y+lines.length*(z*1.22); };
   try{ const logo=await doc.embedPng(await fetchBytes('usafa_logo.png')); page.drawImage(logo,{x:40,y:Hh-68,width:118,height:40}); }catch(e){}
   const title=`${(d.event||'TRAINING EVENT').toUpperCase()} / CONOP`; let tz=26; while(F.hb.widthOfTextAtSize(clean(title),tz)>560&&tz>14) tz-=1; T(title,W-40-F.hb.widthOfTextAtSize(clean(title),tz),56,{f:F.hb,z:tz,c:navy});
   page.drawRectangle({x:40,y:Hh-84,width:W-80,height:3,color:navy});
@@ -1936,12 +1959,12 @@ async function buildExecConop(d){ const W=960,Hh=540; const doc=await PDFLib.PDF
   const L=40, LW=420, Rx=500, RW=W-40-Rx; let y=128;
   const H2=(s,x,yy)=>T(s,x,yy,{f:F.hbi,z:12.5});
   H2('1. SITUATION',L,y); y+=16; [[`Range / Area: `,d.area],[`Alternate Training Area: `,d.alt],[`Training Area Requirements: `,d.areaReq],[`Training Area Reserved: `,`${d.reserved||''}${d.reservedRef?' ('+d.reservedRef+')':''}`]].forEach(([a,b])=>{ y=wrap(a+(b||''),L,y,LW,{z:8.5,max:2})+1; });
-  y+=8; H2('2. MISSION',L,y); y+=16; y=wrap(`${d.unit} conducts ${d.event||'[training]'} at ${d.site||d.area||'[site]'} on ${d.date?fmtShort(d.date):'[date]'}${d.time?' / '+d.time:''} to ${d.purpose||'[purpose]'}.`,L,y,LW,{z:8.5,max:3});
+  y+=8; H2('2. MISSION',L,y); y+=16; y=wrap(`${d.unit} conducts ${d.event||'[training]'} at ${d.site||d.area||'[site]'} on ${d.date?fmtShort(d.date):'[date]'}${d.time?' / '+d.time:''} to ${d.purpose||'[purpose]'}.`,L,y,LW,{z:8.5,max:3,label:'Mission'});
   y+=10; H2('3. EXECUTION',L,y); y+=16; y=wrap('Intent: '+(d.intent||''),L,y,LW,{z:8.5,max:2}); y=wrap('End State: '+(d.endstate||''),L,y,LW,{z:8.5,max:2})+4;
   const cols=[L,L+112,L+176], cw=[112,64,LW-176]; page.drawRectangle({x:L,y:Hh-y-14,width:LW,height:14,color:navy}); ['Phase','Time','Actions / Location / Lead'].forEach((s,i)=>T(s,cols[i]+4,y+10,{f:F.hb,z:8,c:PDFLib.rgb(1,1,1)})); y+=14;
   const PH=['1. Preparation / Movement','2. Training Execution','3. Debrief / Recovery'];
   PH.forEach((p,i)=>{ const rh=26; page.drawRectangle({x:L,y:Hh-y-rh,width:LW,height:rh,borderColor:navy,borderWidth:.6}); [1,2].forEach(c=>page.drawLine({start:{x:cols[c],y:Hh-y},end:{x:cols[c],y:Hh-y-rh},thickness:.6,color:navy}));
-    wrap(p,cols[0]+4,y+9,cw[0]-8,{z:7.5,max:2}); wrap(d.ph[i].t||'',cols[1]+4,y+9,cw[1]-8,{z:7.5,max:2}); wrap(d.ph[i].a||'',cols[2]+4,y+9,cw[2]-8,{z:7.5,max:2}); y+=rh; });
+    wrap(p,cols[0]+4,y+9,cw[0]-8,{z:7.5,max:2}); wrap(d.ph[i].t||'',cols[1]+4,y+9,cw[1]-8,{z:7.5,max:2,label:`Phase ${i+1} time`}); wrap(d.ph[i].a||'',cols[2]+4,y+9,cw[2]-8,{z:7.5,max:2,label:`Phase ${i+1}: ${PH[i].slice(3)}`}); y+=rh; });
   y+=14; T(`CONOP Submitted? ${d.conopSent||'No'}`,L,y,{z:8.5}); wrap(`Notes / Comments: ${d.notes||''}`,L+170,y,LW-170,{z:8.5,max:2});
   // right column
   let ry=128; H2('EVENT MAP / CONCEPT SKETCH',Rx,ry); ry+=8; const mh=160;
@@ -1952,6 +1975,7 @@ async function buildExecConop(d){ const W=960,Hh=540; const doc=await PDFLib.PDF
   wrap(`Cadet POC / Lead: ${d.cpoc||''}`,Rx,ry,half-6,{z:8.5,max:1}); wrap(`Phone / Email: ${d.cpocC||''}`,Rx+half,ry,half,{z:8.5,max:1}); ry+=11;
   wrap(`Permanent Party: ${d.pp||''}`,Rx,ry,half-6,{z:8.5,max:1}); wrap(`Phone / Email: ${d.ppC||''}`,Rx+half,ry,half,{z:8.5,max:1}); ry+=11; wrap(`Additional POC / Support: ${d.addl||''}`,Rx,ry,RW,{z:8.5,max:2});
   page.drawRectangle({x:40,y:44,width:W-80,height:3,color:navy}); const ft='Warfighters - Leaders - Critical Thinkers'; T(ft,W/2-F.hbi.widthOfTextAtSize(ft,13)/2,Hh-24,{f:F.hbi,z:13,c:navy}); T('1',W-48,Hh-24,{z:9});
+  if(over.length) await conopContinuation(doc,over,`${d.event||'Training event'} / ${d.unit}`);
   return doc; }
 
 /* ---- the A3 page ---- */
