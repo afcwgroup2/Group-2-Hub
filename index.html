@@ -313,9 +313,10 @@ function derive(posts){ posts=[...new Set((posts||[]).filter(p=>/^[A-Za-z0-9]+:[
 /* "View as" (site admins only): pick any job and the whole site runs as that job: same tabs, same data, same buttons.
    It's read-only: every save is blocked until you exit. Your admin rights are switched off while you look. */
 const ME=()=>S.viewAs?derive([S.viewAs]):(S.me||derive([]));
-function previewBlock(){ if(!S.viewAs) return false; toast(`View-as preview (${postLabel(S.viewAs)}): nothing is saved. Exit the preview to make changes.`); return true; }
+const vaLabel=p=>{ const u=String(p).split(':')[0]; return u===GROUP?postLabel(p):postLabel(p).replace(u,'Squadron')+` (sample: ${u})`; };
+function previewBlock(){ if(!S.viewAs) return false; toast(`View-as preview (${vaLabel(S.viewAs)}): nothing is saved. Exit the preview to make changes.`); return true; }
 const PREVIEW_ERR=()=>Object.assign(new Error('preview'),{code:'preview'});
-function setViewAs(post){ if(!S.realAdmin) return; S.viewAs=post||null; S.isAdmin=!S.viewAs; S.edit={}; S.dialog=null; S.tab='home'; S.sub={}; startData(); render(); toast(post?`Viewing as ${postLabel(post)}. Read-only.`:'Back to your own view'); }
+function setViewAs(post){ if(!S.realAdmin) return; S.viewAs=post||null; S.isAdmin=!S.viewAs; S.edit={}; S.dialog=null; S.tab='home'; S.sub={}; startData(); render(); toast(post?`Viewing as ${vaLabel(post)}. Read-only.`:'Back to your own view'); }
 const isGroupCmd=(m=ME())=>m.cmdUnits.includes(GROUP);
 // Permanent Party: view only. Sees what Group command staff see on the Duty tab, every strategic calendar, and the files
 // Group command staff publish for them. Never tasked; writes nothing.
@@ -542,17 +543,18 @@ function renderTabs(){
 
 // View-as picker for site admins: every job on the site, Group first, then each squadron
 function viewAsPicker(){ if(!S.realAdmin||S.demo) return null;
-  const grp=[...CMD.map(([c,l])=>[GROUP+':'+c,'Group '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[GROUP+':'+c,'Group '+l]),[GROUP+':PP','Permanent Party']];
-  const sq=u=>[...CMD.map(([c,l])=>[u+':'+c,`${u} ${l}`]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[u+':'+c,`${u} ${l}`]),[u+':FS',`${u} First Sergeant`]];
+  const grp=[...CMD.map(([c,l])=>[GROUP+':'+c,'Group '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[GROUP+':'+c,'Group '+(SEAT_NAMES[GROUP+':'+c]?SEAT_NAMES[GROUP+':'+c].join(' / '):l)]),[GROUP+':FS','Group First Sergeant'],[GROUP+':PP','Permanent Party']];
+  // squadron jobs are the same in every squadron, so one generic list; it previews with a sample squadron's data
+  const U=SQS()[0], sq=[...CMD.map(([c,l])=>[U+':'+c,'Squadron '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[U+':'+c,'Squadron '+l+(ASST_DIVS.includes(c)?' (Chief or Asst)':'')]),[U+':FS','Squadron First Sergeant']];
   return h('label',{class:'small row',style:'gap:4px'},'View as',h('select',{onchange:e=>setViewAs(e.target.value)},h('option',{value:'',selected:!S.viewAs},'Me (site admin)'),
-    h('optgroup',{label:'Group 2'},grp.map(([v,l])=>h('option',{value:v,selected:S.viewAs===v},l))),
-    ...SQS().map(u=>h('optgroup',{label:u},sq(u).map(([v,l])=>h('option',{value:v,selected:S.viewAs===v},l)))))); }
+    h('optgroup',{label:'Group 2 jobs'},grp.map(([v,l])=>h('option',{value:v,selected:S.viewAs===v},l))),
+    h('optgroup',{label:`Squadron jobs (shown with ${U}'s data)`},sq.map(([v,l])=>h('option',{value:v,selected:S.viewAs===v},l))))); }
 function render(){
   renderTabs();
   const m=$('#main'); const y=window.scrollY; let body;
   if(!S.signedIn) body=signInPanel();
   else { try{ body=(VIEWS[S.tab]||VIEWS.home)(); }catch(e){ console.error(e); body=h('div',{class:'banner bad'},h('b',null,'Something broke on this tab. '),String(e.message||e)); } }
-  const top=[]; if(S.viewAs) top.push(h('div',{class:'banner warn',style:'position:sticky;top:0;z-index:5'},h('b',null,`Viewing as ${postLabel(S.viewAs)}. `),'You see exactly what that job sees. Read-only: nothing you click is saved. ',h('button',{class:'btn sm',onclick:()=>setViewAs(null)},'Exit preview')));
+  const top=[]; if(S.viewAs) top.push(h('div',{class:'banner warn',style:'position:sticky;top:0;z-index:5'},h('b',null,`Viewing as ${vaLabel(S.viewAs)}. `),'You see exactly what that job sees. Read-only: nothing you click is saved. ',h('button',{class:'btn sm',onclick:()=>setViewAs(null)},'Exit preview')));
   if(S.quota) top.push(h('div',{class:'banner warn'},h('b',null,'Today’s free database allowance is used up. '),'You’re seeing the last saved copy. It resets about 1 AM Mountain.'));
   m.replaceChildren(...top,body); window.scrollTo({top:y});
   renderDialog();
