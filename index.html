@@ -309,7 +309,12 @@ function derive(posts){ posts=[...new Set((posts||[]).filter(p=>/^[A-Za-z0-9]+:[
   return {posts,cmdUnits,unitDivs,divs,units,gDivs}; }
 
 /* ---- who sees what (the same logic as firestore.rules, so the screen never shows less or more than the database allows) ---- */
-const ME=()=>S.me||derive([]);
+/* "View as" (site admins only): pick any job and the whole site runs as that job: same tabs, same data, same buttons.
+   It's read-only: every save is blocked until you exit. Your admin rights are switched off while you look. */
+const ME=()=>S.viewAs?derive([S.viewAs]):(S.me||derive([]));
+function previewBlock(){ if(!S.viewAs) return false; toast(`View-as preview (${postLabel(S.viewAs)}): nothing is saved. Exit the preview to make changes.`); return true; }
+const PREVIEW_ERR=()=>Object.assign(new Error('preview'),{code:'preview'});
+function setViewAs(post){ if(!S.realAdmin) return; S.viewAs=post||null; S.isAdmin=!S.viewAs; S.edit={}; S.dialog=null; S.tab='home'; S.sub={}; startData(); render(); toast(post?`Viewing as ${postLabel(post)}. Read-only.`:'Back to your own view'); }
 const isGroupCmd=(m=ME())=>m.cmdUnits.includes(GROUP);
 // Permanent Party: view only. Sees what Group command staff see on the Duty tab, every strategic calendar, and the files
 // Group command staff publish for them. Never tasked; writes nothing.
@@ -439,19 +444,19 @@ function listenColl(coll,scopes,mapRef,check){
 // transient errors (busy, offline blip) retry with growing, randomized waits; the daily quota (resource-exhausted) doesn't
 const RETRY=new Set(['aborted','unavailable','deadline-exceeded','internal']);
 async function withRetry(fn,tries=4){ for(let i=0;;i++){ try{ return await fn(); }catch(e){ if(e&&e.code==='resource-exhausted') S.quota=true; if(i>=tries-1||!(e&&RETRY.has(e.code))) throw e; await new Promise(r=>setTimeout(r,(300*2**i)*(0.6+Math.random()*0.8))); } } }
-async function putRec(coll,rec){ if(!rec.id) rec.id=uid(); const data=DB.pack(rec);
+async function putRec(coll,rec){ if(previewBlock()) throw PREVIEW_ERR(); if(!rec.id) rec.id=uid(); const data=DB.pack(rec);
   if(S.demo){ DEMO.put(coll,rec.id,data); return rec.id; }
   // own (the creator) rides along from the loaded record, so edits never change it; the rules check that too.
   // Each record belongs to one squadron/division, so whole-record saves don't collide; shared lists use mutateConfig.
   try{ await withRetry(()=>FB.fs.doc(coll+'/'+rec.id).set(data)); return rec.id; }
   catch(e){ dbErr(e); throw e; } }
-async function delRec(coll,id){ if(S.demo){ DEMO.del(coll,id); return; } try{ await withRetry(()=>FB.fs.doc(coll+'/'+id).delete()); }catch(e){ dbErr(e); throw e; } }
+async function delRec(coll,id){ if(previewBlock()) throw PREVIEW_ERR(); if(S.demo){ DEMO.del(coll,id); return; } try{ await withRetry(()=>FB.fs.doc(coll+'/'+id).delete()); }catch(e){ dbErr(e); throw e; } }
 function dbErr(e){ console.warn(e); toast(e&&e.code==='permission-denied'?'You don’t have permission to do that. Check your positions with a site admin.':e&&e.code==='too-big'?'That’s too big to save.':'That didn’t save. Check your connection and try again.'); }
-async function putConfig(name,obj){ if(S.demo){ DEMO.cfg[name]=JSON.parse(JSON.stringify(obj)); DEMO.fire('config'); return; }
+async function putConfig(name,obj){ if(previewBlock()) return; if(S.demo){ DEMO.cfg[name]=JSON.parse(JSON.stringify(obj)); DEMO.fire('config'); return; }
   try{ await withRetry(()=>FB.fs.doc('config/'+name).set({j:JSON.stringify(obj),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()})); toast('Saved'); }catch(e){ dbErr(e); } }
 // Change a shared settings record safely: read the newest copy, apply fn, save, all in one transaction, so two people
 // editing the same list (helpful files, a library, the storage room) can't erase each other's work.
-async function mutateConfig(name,fn){ const clone=x=>JSON.parse(JSON.stringify(x||{}));
+async function mutateConfig(name,fn){ if(previewBlock()) throw PREVIEW_ERR(); const clone=x=>JSON.parse(JSON.stringify(x||{}));
   if(S.demo){ DEMO.cfg[name]=fn(clone(DEMO.cfg[name]))||DEMO.cfg[name]; DEMO.fire('config'); return; }
   try{ await withRetry(()=>FB.fs.runTransaction(async tx=>{ const ref=FB.fs.doc('config/'+name); const cur=await tx.get(ref); let v={}; try{ v=cur.exists?JSON.parse(cur.data().j||'{}'):{}; }catch(e){ v={}; }
       const next=fn(v)||v; tx.set(ref,{j:JSON.stringify(next),by:S.uid,at:firebase.firestore.FieldValue.serverTimestamp()}); })); toast('Saved'); }
@@ -461,7 +466,7 @@ const upsertIn=(list,rec)=>{ list=Array.isArray(list)?list.slice():[]; const i=l
 
 /* ---- attachments: stored in pieces in the database (the free Firebase plan has no file storage). Up to 4 MB. ---- */
 const PART=700000, MAX_FILE=4*1024*1024;
-async function uploadFile(file,meta){ if(file.size>MAX_FILE){ toast('That file is over 4 MB. Put it in Teams/SharePoint and paste the link instead.'); return null; }
+async function uploadFile(file,meta){ if(previewBlock()) return null; if(file.size>MAX_FILE){ toast('That file is over 4 MB. Put it in Teams/SharePoint and paste the link instead.'); return null; }
   const b64=await new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).split(',')[1]||''); r.onerror=rej; r.readAsDataURL(file); });
   const id='f_'+uid(); const n=Math.max(1,Math.ceil(b64.length/PART));
   const base={sq:meta.sq,div:meta.div,c:meta.c,up:!!meta.up,pub:!!meta.pub,by:S.uid,own:S.uid};
@@ -531,14 +536,23 @@ function renderTabs(){
   $('#mastsub').textContent=`Group 2 · Squadrons 11–20 · ${cfg().term||''}`;
   const who=$('#who'); who.replaceChildren();
   if(S.demo){ who.append(h('span',{class:'pill staff'},'Preview with sample data'),h('label',{class:'small'},'View as ',h('select',{onchange:e=>DEMO.become(e.target.value)},DEMO.people.map(p=>h('option',{value:p.email,selected:p.email===S.email},`${p.name} · ${p.posts.length?p.posts.map(postLabel).join(', '):'no position'}`))))); }
-  else if(S.signedIn){ who.append(h('span',null,myName()),h('span',{class:'row',style:'gap:6px'},S.isAdmin?h('span',{class:'pill staff'},'Site admin'):null,h('button',{class:'linkbtn small',onclick:fbSignOut},'Sign out'))); }
+  else if(S.signedIn){ who.append(h('span',null,myName()),h('span',{class:'row',style:'gap:6px'},viewAsPicker(),S.isAdmin?h('span',{class:'pill staff'},'Site admin'):null,h('button',{class:'linkbtn small',onclick:fbSignOut},'Sign out'))); }
 }
+
+// View-as picker for site admins: every job on the site, Group first, then each squadron
+function viewAsPicker(){ if(!S.realAdmin||S.demo) return null;
+  const grp=[...CMD.map(([c,l])=>[GROUP+':'+c,'Group '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[GROUP+':'+c,'Group '+l]),[GROUP+':PP','Permanent Party']];
+  const sq=u=>[...CMD.map(([c,l])=>[u+':'+c,`${u} ${l}`]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[u+':'+c,`${u} ${l}`]),[u+':FS',`${u} First Sergeant`]];
+  return h('label',{class:'small row',style:'gap:4px'},'View as',h('select',{onchange:e=>setViewAs(e.target.value)},h('option',{value:'',selected:!S.viewAs},'Me (site admin)'),
+    h('optgroup',{label:'Group 2'},grp.map(([v,l])=>h('option',{value:v,selected:S.viewAs===v},l))),
+    ...SQS().map(u=>h('optgroup',{label:u},sq(u).map(([v,l])=>h('option',{value:v,selected:S.viewAs===v},l)))))); }
 function render(){
   renderTabs();
   const m=$('#main'); const y=window.scrollY; let body;
   if(!S.signedIn) body=signInPanel();
   else { try{ body=(VIEWS[S.tab]||VIEWS.home)(); }catch(e){ console.error(e); body=h('div',{class:'banner bad'},h('b',null,'Something broke on this tab. '),String(e.message||e)); } }
-  const top=[]; if(S.quota) top.push(h('div',{class:'banner warn'},h('b',null,'Today’s free database allowance is used up. '),'You’re seeing the last saved copy. It resets about 1 AM Mountain.'));
+  const top=[]; if(S.viewAs) top.push(h('div',{class:'banner warn',style:'position:sticky;top:0;z-index:5'},h('b',null,`Viewing as ${postLabel(S.viewAs)}. `),'You see exactly what that job sees. Read-only: nothing you click is saved. ',h('button',{class:'btn sm',onclick:()=>setViewAs(null)},'Exit preview')));
+  if(S.quota) top.push(h('div',{class:'banner warn'},h('b',null,'Today’s free database allowance is used up. '),'You’re seeing the last saved copy. It resets about 1 AM Mountain.'));
   m.replaceChildren(...top,body); window.scrollTo({top:y});
   renderDialog();
   if(S.deep) setTimeout(openDeep,0);
@@ -1399,7 +1413,7 @@ function watchAdmin(){ if(S.demo||watchAdmin.on||!S.isAdmin) return; watchAdmin.
   watchRoster();
   DB.listeners.push(FB.fs.collection('requests').onSnapshot(q=>{ ADM.requests=q.docs.map(d=>({email:d.id,...d.data()})); schedule(); },e=>console.warn(e))); }
 const allMembers=()=>S.demo?DEMO.people.map(p=>({email:p.email,name:p.name,role:p.admin?'admin':'member',posts:p.posts,slot:p.slot})):ADM.members;
-async function saveMember(email,name,posts,role){ email=email.trim().toLowerCase(); const old=allMembers().find(x=>x.email===email)||{}; const rec={name:name||'',role:role||'member',...derive(posts),...(old.slot?{slot:old.slot}:{}),updated:new Date().toISOString(),updatedBy:S.email};
+async function saveMember(email,name,posts,role){ if(previewBlock()) return; email=email.trim().toLowerCase(); const old=allMembers().find(x=>x.email===email)||{}; const rec={name:name||'',role:role||'member',...derive(posts),...(old.slot?{slot:old.slot}:{}),updated:new Date().toISOString(),updatedBy:S.email};
   if(S.demo){ const p=DEMO.people.find(x=>x.email===email); if(p){ p.name=rec.name; p.posts=rec.posts; p.admin=rec.role==='admin'; } else DEMO.people.push({email,name:rec.name,posts:rec.posts,admin:rec.role==='admin'}); }
   else { await FB.fs.doc('members/'+email).set(rec); await FB.fs.doc('requests/'+email).delete().catch(()=>{}); }
   await rebuildDirectory(email,rec); }
@@ -1877,7 +1891,7 @@ function builderSWE(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
   const W=STW_LIST().find(w=>d.date&&d.date>=w.start&&d.date<=w.end);
   const dl=[['34 TRSS Request CONOP emailed (Squadron A4/6)',W?W.req:less(30)],['Coordination email to 34 TRSS',W?W.coord:less(10)],['Executive CONOP to CG2/A3',W?W.exec:less(7)],[`DD Form 2977 routed to ${R[1]}`,minusDutyDays(d.date,R[2])]];
   const PH=['1. Preparation / Movement','2. Training Execution','3. Debrief / Recovery'], PHH=['setup, brief, movement / site / lead','activities, rotations / site / lead','AAR, equipment return / site / lead'];
-  const gA46=(S.dir.people||[]).filter(p=>(p.posts||[]).includes(GROUP+':A46')).map(p=>p.email).join('; ');
+  const gA46=String(divInfo('A46').email||'').trim()||(S.dir.people||[]).filter(p=>(p.posts||[]).includes(GROUP+':A46')).map(p=>p.email).join('; ');
   const email=`To: ${A3G.trssBox}\nCc: ${gA46||'[Group A4/6]'}\nSubject: ${d.unit} 34 TRSS Request CONOP: ${d.event||'[event]'} (${d.date?fmtShort(d.date):'[date]'})\n\n34 TRSS,\n\n${d.unit} requests support for ${d.event||'[event]'} on ${d.date?fmtDate(d.date):'[date]'}${d.time?', '+d.time:''} at ${d.area||'[training area]'} for ${d.cadets||'[#]'} cadets. The 34 TRSS Request CONOP is attached.\n\nEquipment / training aids: ${d.equip||'[items / quantities]'}\nInstructors / support: ${d.instructors||'none requested'}\nTraining area requirements: ${d.areaReq||'[space / access / controls]'}\n\nCadet POC: ${d.cpoc||'[name]'} ${d.cpocC||''}\nPermanent Party: ${d.pp||'[name]'} ${d.ppC||''}\n\nv/r\n${myName()}`;
   const ta=(k,l,rows,hint,ph)=>bf(d,k,l,{type:'textarea',rows:rows||2,hint,ph});
   return h('div',{class:'stack'},gplanPanel('swe',d),
@@ -2434,12 +2448,12 @@ const ASST_DIVS=['A1','A2','A3','A46','SE'];
 const SEAT_NAMES={'G2:A3':['A3 MAE Officer','A3 Training Officer']};
 const hasAsst=post=>{ const [u,c]=String(post).split(':'); return (u!==GROUP&&ASST_DIVS.includes(c))||!!SEAT_NAMES[post]; };
 const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:hasAsst(post)||c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
-async function rosterFree(slot){ if(!slot||S.demo) return; await FB.fs.doc('jobs/'+slot).delete().catch(()=>{}); }
-async function setGateCode(code){ const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.'); const old=gateCode();
+async function rosterFree(slot){ if(!slot||S.demo||previewBlock()) return; await FB.fs.doc('jobs/'+slot).delete().catch(()=>{}); }
+async function setGateCode(code){ if(previewBlock()) return; const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.'); const old=gateCode();
   if(S.demo){ DEMO.code=c; } else { await FB.fs.doc('gate/'+c).set({at:new Date().toISOString()}); await FB.fs.doc('secret/gate').set({code:c,at:new Date().toISOString()}); if(old&&old!==c) await FB.fs.doc('gate/'+old).delete().catch(()=>{}); ADM_R.code=c; }
   toast('Access code saved'); render(); }
 // keep jobs/ in step with what admins set by hand in People & positions: a job record for every job someone holds, none for jobs nobody holds
-async function syncJobs(){ clearTimeout(syncJobs.t); syncJobs.t=setTimeout(async()=>{ if(S.demo||!S.isAdmin||!watchRoster.loaded||!ADM.members.length) return;
+async function syncJobs(){ if(S.viewAs) return; clearTimeout(syncJobs.t); syncJobs.t=setTimeout(async()=>{ if(S.demo||!S.isAdmin||!watchRoster.loaded||!ADM.members.length) return;
   const jobs=jobsAll(); const held=new Map(); ADM.members.forEach(m=>(m.posts||[]).forEach(p=>{ if(slotsFor(p).length) (held.get(p)||held.set(p,[]).get(p)).push(m); }));
   for(const j of jobs){ const m=ADM.members.find(x=>x.email===j.by); if(!m||!(m.posts||[]).includes(j.post)) await FB.fs.doc('jobs/'+j.id).delete().catch(()=>{}); }
   for(const [post,ms] of held){ for(const m of ms){ if(jobs.some(j=>j.post===post&&j.by===m.email)) continue; const free=slotsFor(post).find(sl=>!jobs.some(j=>j.id===sl));
@@ -2663,7 +2677,7 @@ function trainingTaskers(){ const out=[{key:'stp',title:'Spring 2027 Semester Tr
   return out; }
 let trainPosting=false;
 const TRAIN_POC={name:'Lauren Armstrong',post:'G2:A3'};
-async function ensureTrainingTaskers(){ if(trainPosting||ensureTrainingTaskers.done||S.demo||!S.signedIn||!S.ready) return; const m=ME(); if(!(isGroupCmd(m)||m.gDivs.includes('A3'))) return;
+async function ensureTrainingTaskers(){ if(S.viewAs) return; if(trainPosting||ensureTrainingTaskers.done||S.demo||!S.signedIn||!S.ready) return; const m=ME(); if(!(isGroupCmd(m)||m.gDivs.includes('A3'))) return;
   trainPosting=true; try{ need('a3plan'); await new Promise(r=>setTimeout(r,2500));
     const poc=TRAIN_POC; const created=new Date().toISOString(); let n=0;
     // the Group A3 Training Officer is POC for every training tasker, including ones posted before she was named
@@ -2780,11 +2794,11 @@ const FF_FORM={CUL:'CUL Request Form','O&M':'Market Research Report',SUPT:'Purch
 function officialForm(k){ const nm=FF_FORM[k]; const f=divFiles('A46').find(x=>x&&x.title&&norm(x.title).includes(norm(nm)));
   return h('div',{class:'row small',style:'gap:8px'},h('b',null,'Official form: '),nm,f?[f.href?h('a',{class:'btn sm',href:f.href,download:''},'⬇ Download'):null,linkChip(f.link),fileChip(f.file)]:h('span',{class:'muted'},canEditDiv('A46')?`Not on the site yet. Add it to the A4/6 Library with “${nm}” in its name and it will show here.`:'Get it from your AMT or Group A4/6.')); }
 function ffState(k){ B.ff=B.ff||{}; const unit=ME().units.find(x=>x!==GROUP)||''; const base={unit,requester:myName(),poc:'',items:[{item:'',qty:1,cost:'',note:''}],checks:{}};
-  const extra={CUL:{event:'',kind:'Training',meal:'dinner',date:'',cadets:'',method:'MH',vendor:''},
+  const extra={CUL:{event:'',kind:'Training',meal:'dinner',date:'',cadets:'',method:'MH',vendor:'',desc:'',loc:'',time:'',aoc:'',email:ls('workEmail')||''},
     'O&M':{need:'',where:'',why:'',specs:'',date:'',mand:'',mandSrc:'',mrr:[{v:'',p:''},{v:'',p:''},{v:'',p:''}],pick:'',v889:''},
     SUPT:{event:'',date:'',food:'No',mand:'',mrr:[{v:'',p:''},{v:'',p:''}],vendor:'',v889:''},
     AOG:{event:'',date:'',tmt:'',why:''},
-    SMW:{date:'',quarter:'',people:''},
+    SMW:{date:'',quarter:'',people:'',nondod:'',place:'',desc:'',aoc:''},
     UAF:{kind:'',start:'',end:'',count:'1',bal:'',goal:'',where:'On base'}}[k]||{};
   const st=B.ff[k]||(B.ff[k]={...base,...JSON.parse(JSON.stringify(extra))}); return st; }
 function ffItems(st,cols){ const total=st.items.reduce((a,r)=>a+(Number(r.qty)||0)*(Number(r.cost)||0),0);
@@ -2810,10 +2824,11 @@ function fundForm(k){ const ff=(o,key,l,x={})=>bf(o,key,l,{...x,live:true}); con
     fields=[ff(st,'event','Event',{wide:true,ph:'CS15 Silver weekend breakfast'}),ff(st,'kind','Event type',{type:'select',options:['Training','Mentorship','Social decorum']}),ff(st,'meal','Meal',{type:'select',options:['breakfast','lunch','dinner']}),
       ff(st,'date','Event date',{type:'date'}),ff(st,'cadets','Number of cadets',{type:'number'}),
       h('label',{class:'f'},'How it’s paid',h('select',{onchange:e=>{ st.method=e.target.value; st.vendor=''; bsave(); render(); }},[['MH','Direct pay (Mitchell Hall pays)'],['RE','Reimburse (squadron pays first)'],['VEN','On-base venue']].map(([a,b])=>h('option',{value:a,selected:st.method===a},b)))),
+      ff(st,'desc','Description of event (printed on the CUL form)',{type:'textarea',rows:3,wide:true,ph:'What the event is and why: who it brings together, what happens.'}),ff(st,'loc','Location and address',{ph:'O’Malley’s Pub, 104 CO-105, Palmer Lake'}),ff(st,'time','Time',{ph:'1800'}),ff(st,'aoc','AOC / requester (name, grade)',{ph:'First Last, Maj'}),
       st.method==='VEN'?ff(st,'vendor','Venue',{type:'select',options:['','Falcon Club','Golf Course','Bowling Center']}):h('label',{class:'f'},'Approved vendor',h('select',{onchange:e=>{ st.vendor=e.target.value; bsave(); render(); }},[h('option',{value:''},'Pick a vendor'),...vs.map(x=>h('option',{value:x.name,selected:st.vendor===x.name},x.name))]))];
     it.el.insertBefore(h('div',{class:'small muted',style:'margin:4px 0'},`Cap: ${n||0} cadets × $${MEAL[st.meal]} = ${money(cap)}. Cadet food only: no tax, tips, surcharges, paper products or alcohol.`),it.el.children[1]);
     checks=[chk('inv','Itemized invoice or quote for cadet food only'),chk('sig','Signed by the AOC or AMT'),...(st.method==='RE'?[chk('eft','EFT form on file; the squadron bank account will pay (never a personal card)')]:[]),...(st.method==='VEN'?[chk('venue','Venue event form signed by the Sq/CC or AMT')]:[]),chk('rcpt','Receipts turned in within 1 business day after the event')];
-    sigs=['Requester','AOC / AMT','Group A4/6']; route='Get the AOC or AMT signature, then send it to Group A4/6. Group A4/6 submits it to Mitchell Hall; once approved, an eSSS routes through the AOC/AMT to CW/CV.';
+    sigs=['Requester','AOC / AMT','Group A4/6']; route='Get the AOC or AMT signature, then send it to Group A4/6, who submits it to Mitchell Hall (10 FSS). Once it’s approved, route the eSSS below: Squadron Commander (coord), then the CG02 Deputy Group Commander (approve).';
     rows=[{grid:[['Event',st.event],['Type',st.kind],['Date',st.date?fmtShort(st.date):''],['Meal',st.meal]]},{grid:[['Cadets',String(n||'')],['Cap',money(cap)],['Payment',{MH:'Direct pay',RE:'Reimburse',VEN:'On-base venue'}[st.method]],['Vendor',st.vendor]]}]; }
   else if(k==='O&M'){ const mrrN=st.mrr.filter(x=>x.v&&x.p).length; const vend=st.mand==='Yes'?st.mandSrc:st.pick; const on889=SEC889.Miscellaneous.concat(SEC889.Food).some(x=>vend&&norm(x).includes(norm(vend).split(' ')[0]));
     if(!st.need) bad.push('Describe the requirement.'); if(!st.why) bad.push('Say why it’s mission-essential.'); if(!st.date) bad.push('Pick the date needed.');
@@ -2853,7 +2868,7 @@ function fundForm(k){ const ff=(o,key,l,x={})=>bf(o,key,l,{...x,live:true}); con
     if(!st.date) bad.push('Pick the commander’s call date.'); if(!n) bad.push('Enter the number attending.'); if(it.total>cap&&n) bad.push(`Over the limit: $3 × ${n} or $200, whichever is less = ${money(cap)}.`);
     if(st.date&&d1<14) bad.push(`Too late for the Squadron Commander (14 days out); it’s ${d1} days away.`); else if(st.date&&bd<10) bad.push(`Too late for FSS (10 workdays out); it’s ${bd} workdays away.`);
     if(it.total>500) warn.push('Over $500: an EFT form is needed for reimbursement.');
-    fields=[ff(st,'date','Commander’s call date',{type:'date'}),ff(st,'quarter','Quarter',{type:'select',options:['','Q1 (Oct–Dec)','Q2 (Jan–Mar)','Q3 (Apr–Jun)','Q4 (Jul–Sep)']}),ff(st,'people','Number attending',{type:'number'})];
+    fields=[ff(st,'date','Commander’s call date',{type:'date'}),ff(st,'quarter','Quarter',{type:'select',options:['','Q1 (Oct–Dec)','Q2 (Jan–Mar)','Q3 (Apr–Jun)','Q4 (Jul–Sep)']}),ff(st,'people','Number attending (DoD)',{type:'number'}),ff(st,'nondod','Non-DoD attending',{type:'number'}),ff(st,'place','Place',{ph:'CS-12 SAR'}),ff(st,'aoc','Requesting officer (name, grade)',{ph:'First Last, Maj'}),ff(st,'desc','Description of event (printed on the SM&W form)',{type:'textarea',rows:2,wide:true,ph:'Commander’s all-call in the SAR on 9 December, 1230–1330.'})];
     it.el.insertBefore(h('div',{class:'small muted',style:'margin:4px 0'},`Light refreshments only. Limit ${money(cap)}. One per quarter; unused quarters don’t roll over.`),it.el.children[1]);
     checks=[chk('one','This is the squadron’s only SM&W commander’s call this quarter'),chk('rcpt','Keep every receipt for reimbursement')];
     sigs=['Requester','Squadron Commander','FSS']; route='Squadron Commander 14 days out, then FSS no later than 10 workdays out.';
@@ -2868,7 +2883,7 @@ function fundForm(k){ const ff=(o,key,l,x={})=>bf(o,key,l,{...x,live:true}); con
   const hasItems=k!=='UAF';
   if(hasItems&&!st.items.some(r=>r.item)) bad.push('Add at least one item.');
   const notDone=checks.filter(([id])=>!st.checks[id]);
-  const head=[ff(st,'unit','Unit',{ph:'CS15'}),ff(st,'requester','Requested by (rank, name, position)'),ff(st,'poc','POC phone / email')];
+  const head=[ff(st,'unit','Unit',{ph:'CS15'}),ff(st,'requester','Requested by (rank, name, position)'),ff(st,'poc',k==='CUL'?'POC phone':'POC phone / email'),k==='CUL'?h('label',{class:'f'},'POC school email',h('input',{type:'email',value:st.email||'',placeholder:'c27first.last@afacademy.af.edu',oninput:ev=>{ st.email=ev.target.value; ls('workEmail',st.email.trim()); bsave(); }})):null].filter(Boolean);
   return h('div',{class:'stack'},
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`Build the ${FUND_NAMES[k]} request`),h('span',{class:'chip '+(bad.length?'bad':'ok')},bad.length?`${bad.length} to fix`:'Ready')),officialForm(k),
       h('div',{class:'fgrid',style:'margin-top:8px'},...head,...fields)),
@@ -2885,7 +2900,129 @@ function fundForm(k){ const ff=(o,key,l,x={})=>bf(o,key,l,{...x,live:true}); con
         {label:'Checklist',table:{cols:['Done','Item'],w:[50,482],rows:checks.map(([id,txt])=>[st.checks[id]?'Yes':'No',txt])}},{label:'Routing',text:route}],
         {sub:`${FF_FORM[k]?'Supports the '+FF_FORM[k]+' · ':''}Cadet Group 2 · ${fmtDate(t)}`,sigs}),
       ()=>`${FUND_NAMES[k]} request - ${st.unit||''} ${st.event||st.kind||''}.pdf`.replace(/\s+/g,' '),'Funds request',()=>`${st.unit?st.unit+' ':''}${FUND_NAMES[k]} request`),
+    !bad.length&&['CUL','SMW'].includes(k)?h('div',{class:'panel',style:'border-left:4px solid var(--teal,#0E6E78)'},h('h3',{style:'margin-top:0'},k==='CUL'?'Official CUL Funding Request':'Official SM&W Funding Request'),
+      h('p',{class:'small muted',style:'margin:0 0 8px'},k==='CUL'?'The FSS form, filled in from this request with a signature box for the AOC. Email it to FSS at least 10 workdays before the event.':'The FSS fillable form, filled in from this request. Signature boxes stay clickable. Email it at least 10 workdays before the event.'),
+      downloadRow(k==='CUL'?'Download CUL Funding Request (official form)':'Download SM&W Funding Request (official form)',()=>k==='CUL'?buildCULForm(st):buildSMWForm(st),()=>`${st.unit||''} ${k==='CUL'?'CUL Funds Request':'SMW Request'} - ${st.event||st.desc&&st.desc.slice(0,30)||fmtShort(st.date||today())}.pdf`.replace(/\s+/g,' ').trim(),k==='CUL'?'CUL form':'SMW form',()=>`${st.unit||''} ${FUND_NAMES[k]} form`)):null,
+    k==='CUL'?esssPanel(st):null,
     notDone.length&&!bad.length?h('div',{class:'small muted'},`${notDone.length} checklist item${notDone.length>1?'s':''} not ticked yet; they print as “No”.`):null); }
+
+/* ================= CUL eSSS (AF IMT 1768 Staff Summary Sheet) =================
+   After 10 FSS / Mitchell Hall approve the CUL request, the squadron routes an eSSS for final approval: Squadron CC (Coord),
+   then the CG02 Deputy Group Commander (Approve/Disapprove), the way CS17 did it in AY 26-27. Drawn to the form's own grid,
+   with signature boxes in the routing column. */
+const yyyymmdd=d=>String(d||'').replace(/-/g,'');
+const dayLong=d=>{ if(!d) return '[date]'; const x=new Date(d+'T12:00'); return `${x.getDate()} ${x.toLocaleString('en-US',{month:'long'})} ${x.getFullYear()}`; };
+function esssState(cul){ B.esss=B.esss||{}; const e=B.esss;
+  const dflt={name:prettyName(myName()),grade:'C1C',email:ls('workEmail')||'',phone:'',pos:'',route:[{to:'',act:'Coord',who:''},{to:'CG02/Deputy CC',act:'Approve/Disapprove',who:'William J. Glojek, Lt Col'}],venue:'',start:'',end:'',fss:'',kind:'Morale and Mentorship Event',disc:'',cons:'',att:true,date:today()};
+  Object.keys(dflt).forEach(k=>{ if(e[k]===undefined) e[k]=JSON.parse(JSON.stringify(dflt[k])); });
+  const u=cul.unit||'CS??'; if(!e.route[0].to) e.route[0].to=u+'/CC'; if(!e.pos) e.pos=u+' A4/6 Division Chief'; return e; }
+const initials=n=>String(n||'').split(/\s+/).filter(Boolean).map(w=>w[0].toUpperCase()).join('').slice(0,3);
+function esssText(e,c){ const u=c.unit||'[unit]', ev=c.event||e.kind, appr=(e.route.find(r=>/approve/i.test(r.act))||{to:'CG02/Deputy CC'}).to;
+  const who=/CG02\/Deputy/i.test(appr)?'CG02 Deputy Group Commander':/CW\/CV/i.test(appr)?'Vice Commandant':appr;
+  return {purpose:`Respectfully request ${who} Approval to execute CUL funds ${dayLong(c.date)} for ${u} ${ev}.`,
+    background:`${u} has reserved ${e.venue||'[venue]'} on ${dayLong(c.date)}${e.start?` from ${e.start}${e.end?' to '+e.end:''}`:''} for ${ev.match(/^(a|an|the) /i)?ev:'the '+ev}. The CUL funding request was approved by 10 FSS${e.fss?' on '+dayLong(e.fss):''}.`,
+    discussion:e.disc||'[Why this event matters to the squadron: who it brings together and what it builds.]',
+    considerations:e.cons||'[What happens without CUL funding: attendance, missed meals, the event’s value.]',
+    rec:`Approve execution of CUL funds for the ${u} ${ev} on ${dayLong(c.date)}.`}; }
+async function buildESSS(e,c){ const doc=await PDFLib.PDFDocument.create(); const F=await pdfFonts(doc); const page=doc.addPage([612,792]); const k=PDFLib.rgb(0,0,0), grey=PDFLib.rgb(0.753,0.753,0.753);
+  const L=(x1,y1,x2,y2,w)=>page.drawLine({start:{x:x1,y:y1},end:{x:x2,y:y2},thickness:w||0.48,color:k});
+  const T=(s,x,y,f,z)=>page.drawText(clean(s),{x,y,size:z||10,font:f||F.t,color:k});
+  const H=(s,x,y,z)=>T(s,x,y,F.h,z||6.9);
+  page.drawRectangle({x:36.2,y:42,width:539.6,height:722,borderColor:k,borderWidth:0.8});
+  T('STAFF SUMMARY SHEET',246,747.1,F.hb,10); page.drawRectangle({x:36,y:739.8,width:540,height:1.1,color:k});
+  page.drawRectangle({x:36.4,y:729,width:12.3,height:11,color:grey}); page.drawRectangle({x:306,y:729,width:13.9,height:11,color:grey});
+  [['TO',70.2],['ACTION',113.9],['TO',341.4],['ACTION',385.1]].forEach(([s,x])=>H(s,x,730.2)); H('SIGNATURE (Surname), GRADE AND DATE',156.6,730.2); H('SIGNATURE (Surname), GRADE AND DATE',428.4,730.2);
+  [728.9,698.9,668.9,638.9,608.9,578.9,542.9,506.9].forEach(y=>L(36.2,y,575.8,y)); [[48.7,740.2,578.9],[101,740.6,578.9],[153.1,740.6,578.9],[372.2,740.6,578.9],[424.3,740.6,542.9],[319.9,740.2,542.9],[229.9,578.9,542.9],[466.3,578.9,542.9],[467,542.9,506.9]].forEach(([x,a,b])=>L(x,a,x,b));
+  page.drawRectangle({x:305.4,y:578.6,width:1,height:161.9,color:k});
+  [713.8,683.8,653.8,623.8,593.8].forEach(y=>{ L(153.1,y,306.2,y); L(424.3,y,575.8,y); });
+  [1,2,3,4,5].forEach((n,i)=>{ H(String(n),40.2,710.1-30*i); H(String(n+5),n+5===10?308.5:310.3,710.1-30*i); });
+  e.route.slice(0,10).forEach((r,i)=>{ const left=i<5, row=i%5, top=728.9-30*row, x0=left?50:321.2, xa=left?102.4:373.4, xs=left?154.6:425.6;
+    // narrow cells: break after a slash rather than inside a word
+    const cell=(s,x)=>wrapText(String(s||'').replace(/\/(?=\S)/g,'/ '),F.t,10,48).slice(0,2).forEach((l,j)=>T(l.replace(/\/ /g,'/'),x,top-13.4-11.9*j));
+    cell(r.to,x0); cell(r.act,xa);
+    if(r.who) T(r.who,xs,top-13.5); addSig(doc,page,`Signature${i+1}`,xs-0.5,792-(top-16),150,14.5); });
+  H('SURNAME OF ACTION OFFICER AND GRADE',37.2,570); H('SYMBOL',230.6,570); H('PHONE',320.5,569.4); H("TYPIST'S",424.7,569.5); H('INITIALS',424.7,560.5); H('SUSPENSE DATE',466,569.6); H('SUBJECT',37.8,534); H('DATE',467.2,535.2); H('SUMMARY',37.2,498.1);
+  T(`${e.name}, ${e.grade}`,37.4,549.2); T(`AFCW/${c.unit||''}`,231.4,549.2); T(e.phone||'',324.7,549.2); T(initials(e.name),432.7,545.1); T(yyyymmdd(c.date),501.1,549.4); T('Request for Cadet Unit Leadership (CUL) Funds',37.4,514.7); T(yyyymmdd(e.date),501.6,513.4);
+  const x=esssText(e,c); let y=482.7; const para=(n,lab,txt)=>{ const lines=wrapText(`${n}.  ${lab}:  ${txt}`,F.t,10,536); lines.forEach(l=>{ T(l,37.2,y); y-=12; }); y-=12; };
+  para(1,'PURPOSE',x.purpose); para(2,'BACKGROUND',x.background); para(3,'DISCUSSION',x.discussion); para(4,'CONSIDERATIONS',x.considerations); para(5,'RECOMMENDATION',x.rec);
+  y-=12; if(e.att){ T('Attachments:',37.2,y); y-=12; T('1. Approved CUL Request form from Mitchell Hall',37.2,y); y-=24; }
+  ['//SIGNED//',`${String(e.name).toUpperCase()}, ${e.grade}, USAFA`,e.pos,e.email].filter(Boolean).forEach(l=>{ T(l,40,y); y-=12; });
+  T('AF IMT 1768, 19840901, V5',37.2,30.1,F.hb,10); H('PREVIOUS EDITION WILL BE USED.',248.4,32.4);
+  return doc; }
+function esssPanel(c){ const e=esssState(c); const ff=(o,key,l,x={})=>bf(o,key,l,{...x,live:true}); const miss=[];
+  if(!c.event) miss.push('Name the event in the CUL request above.'); if(!c.date) miss.push('Pick the event date above.'); if(!e.venue) miss.push('Where it’s reserved.'); if(!e.disc) miss.push('Discussion.'); if(!e.cons) miss.push('Considerations.');
+  return h('div',{class:'panel',style:'border-left:4px solid var(--teal,#0E6E78)'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'eSSS for final approval (AF IMT 1768)'),h('span',{class:'chip '+(miss.length?'sun':'ok')},miss.length?`${miss.length} to fill`:'Ready')),
+    h('p',{class:'small muted',style:'margin:4px 0 8px'},'Once 10 FSS / Mitchell Hall approves the CUL request, route this Staff Summary Sheet: your Squadron Commander coordinates, then the CG02 Deputy Group Commander approves. Attach the approved CUL Request form. Paragraphs 1, 2 and 5 write themselves from the request.'),
+    h('div',{class:'fgrid'},ff(e,'name','Action officer (first M. last)'),ff(e,'grade','Grade',{ph:'C1C'}),ff(e,'pos','Position',{ph:'CS17 A4/6 Division Chief'}),
+      h('label',{class:'f'},'School email (signature block)',h('input',{type:'email',value:e.email,placeholder:'c27first.last@afacademy.af.edu',oninput:ev=>{ e.email=ev.target.value; ls('workEmail',e.email.trim()); bsave(); }})),
+      ff(e,'phone','Phone (optional)'),ff(e,'date','eSSS date',{type:'date'}),ff(e,'venue','Reserved venue',{ph:'the Cadet Lodge'}),ff(e,'start','From',{ph:'1730'}),ff(e,'end','To',{ph:'1930'}),ff(e,'fss','10 FSS approval date',{type:'date'}),
+      ff(e,'disc','3. Discussion: why this event matters',{type:'textarea',rows:3,wide:true,ph:'Bringing all four classes together… builds relationships, wingmanship and unit cohesion.'}),
+      ff(e,'cons','4. Considerations: what happens without CUL funds',{type:'textarea',rows:2,wide:true,ph:'Without CUL funding, the squadron couldn’t feed all attendees, which would lower attendance…'}),
+      h('label',{class:'ck',style:'grid-column:1/-1'},h('input',{type:'checkbox',checked:e.att,onchange:ev=>{ e.att=ev.target.checked; bsave(); }}),'List the approved CUL Request form as Attachment 1')),
+    h('h4',{style:'margin:10px 0 4px'},'Routing'),
+    h('div',{class:'tw'},h('table',{class:'t'},h('thead',null,h('tr',null,['#','To','Action','Name and grade (printed above the signature)',''].map(x=>h('th',null,x)))),h('tbody',null,e.route.map((r,i)=>h('tr',null,h('td',null,String(i+1)),
+      h('td',null,h('input',{value:r.to,style:'width:130px',oninput:ev=>{ r.to=ev.target.value; bsave(); }})),h('td',null,h('input',{value:r.act,style:'width:140px',oninput:ev=>{ r.act=ev.target.value; bsave(); }})),
+      h('td',null,h('input',{value:r.who,style:'min-width:200px',placeholder:i===0?'Your AOC, e.g. Carly J. Serratore, Maj':'',oninput:ev=>{ r.who=ev.target.value; bsave(); }})),
+      h('td',null,e.route.length>1?h('button',{class:'btn sm danger',onclick:()=>{ e.route.splice(i,1); bsave(); render(); }},'×'):null)))))),
+    e.route.length<10?h('button',{class:'btn sm',style:'margin-top:6px',onclick:()=>{ e.route.push({to:'',act:'Coord',who:''}); bsave(); render(); }},'+ Routing line'):null,
+    miss.length?h('div',{class:'banner warn small',style:'margin-top:8px'},h('b',null,'Still needed: '),miss.join(' ')):null,
+    downloadRow('Download eSSS (PDF)',()=>buildESSS(e,c),()=>`${c.unit||''} ${dayLong(c.date)} eSSS.pdf`.trim(),'eSSS',()=>`${c.unit||''} CUL eSSS`)); }
+
+/* ================= Official CUL and SM&W forms =================
+   CUL FUNDING REQUEST: redrawn to the FSS form's own grid (the copies going around are flattened scans, so there's nothing to fill).
+   SM&W FUNDING REQUEST: the real fillable form (smw_request_blank.pdf, every value cleared), filled in and left fillable, with its
+   signature boxes. Office contacts (where to email, the resource manager, the approving official) are names, so they live in
+   Group A4/6's settings on the site, not in the site's code. */
+const fssCfg=()=>divInfo('A46');
+async function buildCULForm(st){ const doc=await PDFLib.PDFDocument.create(); const F=await pdfFonts(doc); const k=PDFLib.rgb(0,0,0), g=PDFLib.rgb(0.502,0.502,0.502);
+  const p1=doc.addPage([612,792]); const p2=doc.addPage([612,792]);
+  const T=(pg,s,x,y,o={})=>pg.drawText(clean(s),{x,y,size:o.z||9,font:o.f||F.h,color:o.c||k});
+  const HL=(pg,x1,x2,y)=>pg.drawRectangle({x:x1,y,width:x2-x1,height:1,color:k}), VL=(pg,x,y1,y2)=>pg.drawRectangle({x,y:y1,width:1,height:y2-y1,color:k});
+  const n=Math.max(1,Math.min(4,st.items.filter(r=>r.item).length)), sh=20.3*(n-1); // extra item rows push the table up into the description box
+  const U=st.unit?`CS-${st.unit.replace(/^CS/,'')}, CG-02`:'';
+  // frame and header
+  [727.8,712.7,682.2].forEach(y=>HL(p1,37.7,577.5,y)); VL(p1,37.7,23,728.8); VL(p1,576.5,23,728.8);
+  T(p1,'CUL FUNDING REQUEST',250.1,713+3,{f:F.hb,z:12}); T(p1,`Submit Request by email at least 10 workdays prior to date of event to: ${fssCfg().culEmail||'[FSS CUL email]'}`,42,691,{z:10});
+  VL(p1,361.1,373.3+sh,682.2); HL(p1,37.7,361.1,649.4); T(p1,'SECTION I - EVENT INFORMATION',124.7,667,{z:10}); T(p1,'(to be completed by requesting organization)',117.8,651,{z:8});
+  T(p1,'FOR FSS USE ONLY',428.4,668,{f:F.hb,z:10}); T(p1,'Received Date:',364.3,651,{z:8.5}); T(p1,'Control No.',364.3,628,{z:8.5}); T(p1,'BPA:',364.3,605,{z:8.5}); T(p1,'Disb:',430,605,{z:8.5}); T(p1,'NAF:',505,605,{z:8.5});
+  [[393,608],[466,608],[540,608]].forEach(([x,y])=>p1.drawCircle({x,y,size:8,borderColor:k,borderWidth:0.8})); T(p1,'Call No:',364.3,584,{z:8.5});
+  // event information
+  let y=638; T(p1,'Description of Event:',40.4,y,{z:8.5}); y-=11; wrapText(st.desc||'',F.h,8.5,315).slice(0,Math.max(4,12-Math.ceil(sh/11))).forEach(l=>{ T(p1,l,40.4,y,{z:8.5}); y-=10.6; });
+  y=Math.min(y-14,534); [[`Event Date: ${st.date?dayLong(st.date).replace(/ (\w{3})\w* /,' $1 '):''}`],[`Cadet Squadron # or Group Name: ${U}`],[`Location/time: ${[st.loc,st.time].filter(Boolean).join(', ')}`],[`Number of Cadets Served: ${st.cadets||''}`]].forEach(([s])=>{ if(y>384+sh){ T(p1,s,40.4,y,{z:8.5}); y-=24; } });
+  // items
+  const top=372.4+sh; HL(p1,37.7,577.5,top); T(p1,'Source:',41,top-16.5,{z:10}); T(p1,st.vendor||'',80,top-16.5,{z:10});
+  const hy=top-21.3; HL(p1,37.7,577.5,hy); [256.7,309.5,432.8].forEach(x=>VL(p1,x,hy-36.6-20.3*(n-1),hy));
+  T(p1,'Menu Items Requested',96.8,hy-14,{z:10}); T(p1,'Quantity',262,hy-14,{z:10}); T(p1,'Unit Price',350,hy-14,{z:10}); T(p1,'Total Price',478,hy-14,{z:10}); HL(p1,37.7,577.5,hy-16.3);
+  const rows=st.items.filter(r=>r.item).slice(0,4); let ry=hy-16.3; let tot=0;
+  (rows.length?rows:[{}]).forEach(r=>{ const q=Number(r.qty)||0, c=Number(r.cost)||0, t=q*c; tot+=t; const by=ry-20.3;
+    if(r.item){ T(p1,r.item,44,by+6,{z:10}); T(p1,String(q),276,by+6,{z:10}); T(p1,money(c),350,by+6,{z:10,f:F.t}); T(p1,money(t),481.7,by+5,{z:12}); } HL(p1,37.7,577.5,by); ry=by; });
+  const gy=ry-15.4; p1.drawRectangle({x:38.6,y:gy,width:394.2,height:15.2,color:g}); T(p1,'attach additional page if necessary',267,gy+3.5,{f:F.hbi,z:9.5}); VL(p1,432.8,gy,ry); T(p1,`Total: ${money(tot)}`,481.7,gy+3.5,{z:9.5}); HL(p1,37.7,577.5,gy-1);
+  // fixed bottom half
+  T(p1,'AOC/Requester CERTIFICATION STATEMENT:  I certify that reimbursement requested is for purpose stated above.',41,281,{f:F.hb,z:9}); HL(p1,37.7,577.5,277.1);
+  VL(p1,309.5,239.4,277.1); T(p1,'Name and Grade of AOC/Requestor',41.4,264,{z:9.5}); T(p1,st.aoc||'',132.4,250,{z:10}); T(p1,'Signature',313,264,{z:9.5}); addSig(doc,p1,'AOC Signature',312,792-273,260,30); HL(p1,37.7,577.5,239.4);
+  T(p1,'Point of Contact',41,225,{f:F.hb,z:10}); T(p1,`Name/Grade: ${st.requester||''}`,41,203,{z:10}); T(p1,`Phone: ${st.poc||''}`,364.4,203,{z:10}); HL(p1,37.7,577.5,190.3);
+  T(p1,`Email Address: ${st.email||''}`,41,175,{z:10}); HL(p1,37.7,577.5,170.2); HL(p1,37.7,577.5,168.2);
+  T(p1,'SECTION II - APPROVAL',41,154,{z:10}); T(p1,'Amount Authorized:',313,154,{z:10}); HL(p1,37.7,577.5,148); VL(p1,309.5,105.6,148); T(p1,'Name/Grade:',41,129,{z:10}); T(p1,'Signature',313,129,{z:10}); HL(p1,37.7,577.5,105.6);
+  T(p1,'SECTION III - POST EVENT:',41,93,{z:10}); T(p1,'Receiver Statement:  I acknowledge receipt of all goods as identified on attached receipts.',41,78,{f:F.hb,z:9.5}); HL(p1,37.7,577.5,74.5);
+  HL(p1,37.7,577.5,60.6); VL(p1,309.5,23,60.6); T(p1,'Name and Grade of Receiver:',41,47,{z:10}); T(p1,'Signature',313,47,{z:10}); HL(p1,37.7,577.5,22.9);
+  // page 2
+  [730.1,709.8,625].forEach(y=>HL(p2,37.7,577.5,y)); VL(p2,37.7,625,731); VL(p2,576.5,625,731);
+  T(p2,'Scan and submit copies of receipts to email address above within 1 business day of event',107.9,714,{f:F.hb,z:10}); [['FSS USE ONLY:',692],['Cash Transfer:  TBCC No.',671],['Disbursement:',650],['BPA Receiving Date:',629]].forEach(([s,yy])=>T(p2,s,41,yy,{z:10}));
+  return doc; }
+async function buildSMWForm(st){ const doc=await PDFLib.PDFDocument.load(await fetchBytes('smw_request_blank.pdf')); const form=doc.getForm(); const C=fssCfg();
+  const set=(name,v)=>{ let f; try{ f=form.getTextField(name); }catch(e){ return console.warn('SM&W field',name,e.message); }
+    try{ if(name==='Description of Event') f.enableMultiline(); }catch(e){} try{ f.setFontSize(9); }catch(e){ console.warn('size',name,e.message); } try{ f.setText(clean(String(v==null?'':v))); }catch(e){ console.warn('SM&W field',name,e.message); } };
+  const dd=d=>{ if(!d) return ''; const x=new Date(d+'T12:00'); return `${String(x.getDate()).padStart(2,'0')}-${x.toLocaleString('en-US',{month:'short'})}-${x.getFullYear()}`; };
+  set('Description of Event',st.desc); set('Date',dd(st.date)); set('Place',st.place); set('Date_2',dd(st.date)); set('NonDoD',st.nondod||''); set('DOD Personnel',st.people); set('Total',String((Number(st.people)||0)+(Number(st.nondod)||0)||''));
+  set('Name first and lastRow1','N/A'); set('GradeRankRow1','N/A'); set('Text3','N/A'); set('UnitOffice SymbolRow1','N/A');
+  let tot=0; st.items.filter(r=>r.item).slice(0,8).forEach((r,i)=>{ const q=Number(r.qty)||0,c=Number(r.cost)||0; tot+=q*c; set('DescriptionRow'+(i+1),r.item); set('QuantityRow'+(i+1),String(q)); set('Unit PriceRow'+(i+1),c.toFixed(2)); set('Total PriceRow'+(i+1),(q*c).toFixed(2)); });
+  set('Total PriceTOTAL',tot.toFixed(2)); set('Name and Grade of Requesting Officer',st.aoc); set('Text2',C.smwEmail||''); set('Resource Manager or Designee Name  Grade',C.smwRM||''); set('Name and Grade of Approving Official',C.smwAO||'');
+  try{ form.updateFieldAppearances(await doc.embedFont(PDFLib.StandardFonts.TimesRoman)); }catch(e){}
+  return doc; }
+function fssContactsPanel(){ if(!(canEditDiv('A46')&&isGroupStaff())) return null; const C=fssCfg(); const sv=k=>async ev=>{ await saveDivInfo('A46',{[k]:ev.target.value.trim()}); toast('Saved'); };
+  const inp=(k,l,ph)=>h('label',{class:'f'},l,h('input',{value:C[k]||'',placeholder:ph,onchange:sv(k)}));
+  return h('details',{class:'box'},h('summary',null,h('b',null,'FSS contacts printed on the official forms'),h('span',{class:'small muted'},' · Group A4/6 only')),
+    h('div',{class:'fgrid',style:'margin-top:8px'},inp('email','Group A4/6 email (34 TRSS Cc)','c27first.last@afacademy.af.edu'),inp('culEmail','CUL requests go to (FSS email)','first.last@us.af.mil'),inp('smwEmail','SM&W requests go to (name before @us.af.mil)','first.last'),inp('smwRM','SM&W resource manager (name, grade)','First Last, GS-13'),inp('smwAO','SM&W approving official (name, grade)','FIRST M. LAST, GS-14 Director'))); }
 
 const FUND_NAMES={'O&M':'O&M',SUPT:'Supt’s morale funds',AOG:'Squadron gift / AOG',CUL:'CUL (Mitchell Hall)',SMW:'SM&W',UAF:'Unofficial fund'};
 function fundGuide(){ const keys=FUND_GUIDE.map(f=>f.k); let k=S.sub.fundk3; if(!keys.includes(k)) k='CUL';
@@ -2903,7 +3040,8 @@ function fundGuide(){ const keys=FUND_GUIDE.map(f=>f.k); let k=S.sub.fundk3; if(
     k==='CUL'?h('details',{class:'box'},h('summary',null,h('b',null,`Approved CUL vendors (${culVendors().length})`),h('span',{class:'small muted'},' · direct pay or reimburse only, and the rules for every vendor')),culVendorPanel()):null,
     ['CUL','O&M','SUPT'].includes(k)?h('details',{class:'box'},h('summary',null,h('b',null,'Section 889 approved vendors')),sec889Panel()):null,
     h('details',{class:'box'},h('summary',null,h('b',null,f.steps.length?'Full steps':'Rules')),f.steps.length?list(f.steps,true):list(f.sec[0][1])));
-  return h('div',{class:'stack'},h('div',{class:'small muted'},'Pick the fund by what you’re buying: mission items → O&M, cadet food → CUL, morale → Supt’s funds, commander’s call → SM&W.'),cards,body); }
+  const a46mail=fssContactsPanel();
+  return h('div',{class:'stack'},a46mail,h('div',{class:'small muted'},'Pick the fund by what you’re buying: mission items → O&M, cadet food → CUL, morale → Supt’s funds, commander’s call → SM&W.'),cards,body); }
 </script>
 <script>
 /* ================= FIREBASE SIGN-IN =================
@@ -2998,9 +3136,9 @@ async function boot(){
     let lastKey='';
     memberUnsub=FB.fs.doc('members/'+S.email).onSnapshot(s=>{
       if(!s.exists){ if(!S.edit.claim||S.edit.claim._for!==S.email) S.edit.claim={name:'',code:'',unit:'',pos:'',msg:'',sent:false,_for:S.email}; FB.state='pending'; S.signedIn=false; DB.stop(); render(); return; }
-      const d=s.data(); S.name=d.name||''; S.isAdmin=d.role==='admin'; S.me=derive(d.posts||[]);
+      const d=s.data(); S.name=d.name||''; S.realAdmin=d.role==='admin'; if(!S.realAdmin) S.viewAs=null; S.isAdmin=S.realAdmin&&!S.viewAs; S.me=derive(d.posts||[]);
       const key=JSON.stringify([S.me.posts,S.isAdmin]); FB.state='in'; S.signedIn=true;
-      if(key!==lastKey){ lastKey=key; watchAdmin.on=false; startData(); if(S.isAdmin) watchAdmin(); }
+      if(key!==lastKey){ lastKey=key; watchAdmin.on=false; startData(); if(S.realAdmin) watchAdmin(); }
       if(S.signedIn) idleWatch(); render(); },e=>{ console.warn(e); FB.state=e.code==='permission-denied'?'pending':'checkfail'; render(); });
   });
   readHash();
