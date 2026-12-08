@@ -93,7 +93,8 @@ service cloud.firestore {
     // ---------- each squadron's reply to a tasker ----------
     match /acks/{id} {
       allow read: if isAdmin() || jointAck(id) || seeItem(resource.data);
-      allow create: if wellFormed() && nd().sq != 'ALL' && (canWrite(nd().sq, nd().div) || (jointAck(id) && nd().div == 'A3' && id.split('__')[1] == nd().sq));
+      // Group (that division's Group chief) can also close a squadron's tasker itself, e.g. when Group A3 prescribes the plan
+      allow create: if wellFormed() && nd().sq != 'ALL' && (canWrite(nd().sq, nd().div) || nd().div in L('gDivs') || (jointAck(id) && nd().div == 'A3' && id.split('__')[1] == nd().sq));
       // the squadron edits its answer; Group (command staff or that division's Group chief) accepts or returns it
       allow update: if wellFormed() && nd().sq == resource.data.sq && nd().div == resource.data.div
         && (canWrite(resource.data.sq, resource.data.div) || resource.data.div in L('gDivs') || jointAck(id));
@@ -152,7 +153,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07c';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07d';
     }
     match /directory/{d} {
       allow read: if isMember();

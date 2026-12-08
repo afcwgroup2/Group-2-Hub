@@ -395,7 +395,7 @@ function personFor(post){ return S.dir.people.filter(p=>(p.posts||[]).includes(p
 /* ---- shape guard: repair a loaded record to the shape the tabs expect, so one bad record can't break a tab ---- */
 const SHAPE_STR=['title','details','due','date','end','status','note','loc','doc','fromPost','fromName','task','week','lead','leadName','pocName','pocPost','batch','auto','confirm','link','who','when','from','to','name','text','event','handled','created','fund','kind','by'];
 const SHAPE_ARR=['lines','files','people','list','items','booked','objectives','timeline','stw','units','divs','posts','vendors'];
-const SHAPE_OBJ=['levels','q','indorser'];
+const SHAPE_OBJ=['levels','q','indorser','data'];
 function fixShape(o){ if(!o||typeof o!=='object'||Array.isArray(o)) return {};
   SHAPE_STR.forEach(k=>{ if(k in o&&o[k]!=null&&typeof o[k]!=='string') o[k]=typeof o[k]==='number'?String(o[k]):''; });
   SHAPE_ARR.forEach(k=>{ if(k in o&&!Array.isArray(o[k])) o[k]=[]; });
@@ -1502,7 +1502,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.12.07c';
+const SITE_VERSION='2026.12.07d';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }
@@ -1835,7 +1835,7 @@ function builderSTP(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
   const d=B.stp||(B.stp={unit:u,date:today(),intent:'',how:{},when:{},roles:Object.fromEntries(A3G.classes),events:[],resources:'',sme:'',poc:'',sig1:mySig().sig1,sig2:mySig().sig2});
   const pull=()=>{ d.events=schedOf(d.unit).map(x=>({date:x.date,title:x.title+(x.silver?' (Silver Weekend)':''),obj:(x.obj||[]).map(id=>(P.objectives.find(o=>o.id===id)||{}).code).filter(Boolean).join(', '),loc:x.loc||''})); bsave(); render(); toast(`Pulled ${plural(d.events.length,'event')} from your schedule`); };
   const missing=objs.filter(o=>!String(d.how[o.id]||'').trim()).length;
-  return h('div',{class:'stack'},
+  return h('div',{class:'stack'},gplanPanel('stp',d),
     h('div',{class:'banner small'},h('b',null,'Due to CG2/A3 NLT 13 Jan 27. '),'Builds the plan as a Tongue and Quill MFR on your squadron letterhead. For every training priority say how and when the squadron gets cadets to the Pre-CULEX expectation, using the four-class approach. Download it, sign it in Adobe, then upload it to the Semester Training Plan tasker.'),
     h('div',{class:'panel'},h('h3',null,'Squadron'),h('div',{class:'fgrid'},bf(d,'unit','Squadron',{type:'select',options:SQS(),live:true}),bf(d,'date','Memo date',{type:'date'}),bf(d,'intent','Commander’s intent and overall approach',{type:'textarea',rows:3,wide:true,hint:'How the squadron will build from individual skills to collective proficiency before CULEX.'}))),
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Plan by training priority'),missing?h('span',{class:'chip sun'},`${missing} left`):h('span',{class:'chip ok'},'All covered')),
@@ -1874,7 +1874,7 @@ function builderSWE(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
   const gA46=(S.dir.people||[]).filter(p=>(p.posts||[]).includes(GROUP+':A46')).map(p=>p.email).join('; ');
   const email=`To: ${A3G.trssBox}\nCc: ${gA46||'[Group A4/6]'}\nSubject: ${d.unit} 34 TRSS Request CONOP: ${d.event||'[event]'} (${d.date?fmtShort(d.date):'[date]'})\n\n34 TRSS,\n\n${d.unit} requests support for ${d.event||'[event]'} on ${d.date?fmtDate(d.date):'[date]'}${d.time?', '+d.time:''} at ${d.area||'[training area]'} for ${d.cadets||'[#]'} cadets. The 34 TRSS Request CONOP is attached.\n\nEquipment / training aids: ${d.equip||'[items / quantities]'}\nInstructors / support: ${d.instructors||'none requested'}\nTraining area requirements: ${d.areaReq||'[space / access / controls]'}\n\nCadet POC: ${d.cpoc||'[name]'} ${d.cpocC||''}\nPermanent Party: ${d.pp||'[name]'} ${d.ppC||''}\n\nv/r\n${myName()}`;
   const ta=(k,l,rows,hint,ph)=>bf(d,k,l,{type:'textarea',rows:rows||2,hint,ph});
-  return h('div',{class:'stack'},
+  return h('div',{class:'stack'},gplanPanel('swe',d),
     h('div',{class:'banner small'},'One form, two products: the one-page ',h('b',null,'Executive CONOP'),' (Attachment 3 format) for CG2/A3 one week prior, and the ',h('b',null,'34 TRSS Request CONOP'),' (Attachment 1) your A4/6 emails 30 days prior. Fill it in once, download both, sign if needed, upload to the Silver Weekend tasker.'),
     d.date?h('div',{class:'panel'},h('h3',null,'Deadlines for this event'),h('div',{class:'dlgrid'},dl.map(([l,x])=>{ const n=daysTo(x); return h('div',{class:'dl '+(n<0?'late':n<=5?'soon':'')},h('b',null,fmtShort(x)),h('span',null,l),h('small',null,n<0?`${-n} days ago`:n===0?'today':`in ${n} days`)); }))):null,
     h('div',{class:'panel'},h('h3',null,'Event'),h('div',{class:'fgrid'},bf(d,'unit','Squadron / unit',{type:'select',options:SQS(),live:true}),bf(d,'event','Training event',{ph:'Squadron FTX: react to contact and MASCAL'}),h('label',{class:'f'},'Silver Training Weekend',h('select',{onchange:e=>{ const w=STW_LIST().find(x=>String(x.n)===e.target.value); if(w) d.date=w.start; bsave(); render(); }},[h('option',{value:''},'Other date'),...STW_LIST().map(w=>h('option',{value:w.n,selected:W&&W.n===w.n},`#${w.n}: ${stwRange(w)}`))])),bf(d,'date','Date',{type:'date',live:true}),bf(d,'time','Time (HHMM-HHMM)',{ph:'0700-1700'}),bf(d,'cadets','# of cadets',{type:'number'}))),
@@ -1934,6 +1934,43 @@ async function buildExecConop(d){ const W=960,Hh=540; const doc=await PDFLib.PDF
   return doc; }
 
 /* ---- the A3 page ---- */
+
+/* ---- Group-prescribed plans: Group A3 builds a Semester Training Plan or a Silver Weekend plan in the same format and prescribes it to
+   squadrons (for example ones with no A3 yet). Each squadron gets its own copy with its own name and letterhead, can download it as is, or
+   load it into its builder to adjust. Group A3 can also mark the matching training tasker complete for those squadrons. ---- */
+const canPrescribe=()=>S.isAdmin||isGroupCmd()||ME().gDivs.includes('A3');
+const GPLAN_KIND={stp:'Semester Training Plan',swe:'Silver Weekend plan'};
+const gplans=kind=>[...S.items.values()].filter(x=>x.t==='gplan'&&x.kind===kind&&!x.withdrawn).sort((a,b)=>String(b.at||'').localeCompare(String(a.at||'')));
+function retarget(obj,from,to){ const s=JSON.stringify(obj); const re=new RegExp('\\b'+from+'\\b','g'); const n=from.replace(/^CS/,''), reN=new RegExp('Cadet Squadron '+n+'\\b','g'); return JSON.parse(s.replace(re,to).replace(reN,'Cadet Squadron '+to.replace(/^CS/,''))); }
+const planFor=(p,u)=>({...retarget(p.data,p.data.unit,u),unit:u});
+const hasA3=u=>(S.dir.people||[]).some(p=>(p.posts||[]).includes(u+':A3'));
+function gplanTasks(kind,d){ if(kind==='stp') return ['auto_stp']; const W=STW_LIST().find(w=>d.date&&d.date>=w.start&&d.date<=w.end); return W?[`auto_stw${W.n}_req`,`auto_stw${W.n}_exec`]:[]; }
+function prescribeForm(kind,d){ const st=S.edit.presc||(S.edit.presc={to:Object.fromEntries(SQS().map(u=>[u,!hasA3(u)])),title:kind==='stp'?'Group 2 Spring 2027 Semester Training Plan':(d.event||'Silver Weekend plan'),note:'',done:true});
+  const to=SQS().filter(u=>st.to[u]); const tids=gplanTasks(kind,d).filter(id=>S.items.has(id));
+  const go=async()=>{ if(!to.length) return toast('Pick at least one squadron.'); const snap=JSON.parse(JSON.stringify(d));
+    await putRec('items',{t:'gplan',sq:'ALL',div:'A3',up:false,k:today(),kind,title:st.title.trim()||GPLAN_KIND[kind],note:st.note.trim(),units:to,data:snap,fromName:myName(),at:new Date().toISOString()});
+    if(st.done&&tids.length){ for(const tid of tids){ for(const u of to){ const t=S.items.get(tid); const a=ackOf(t,u)||{}; if(a.status==='Accepted') continue;
+      await putRec('acks',{...a,id:tid+'__'+u,sq:u,div:'A3',up:true,t:'ack',k:tid,tid,status:'Accepted',note:`Prescribed by Group A3: ${st.title.trim()||GPLAN_KIND[kind]}`,link:'',files:[],who:myName(),when:new Date().toISOString(),reviewer:myName(),reviewNote:'Group-prescribed plan',reviewedAt:new Date().toISOString()}); } } }
+    S.edit.presc=null; closeDialog(); toast(`Prescribed to ${plural(to.length,'squadron')}`); };
+  return h('div',{class:'stack'},h('h3',null,`Prescribe this ${GPLAN_KIND[kind]}`),
+    h('p',{class:'small muted',style:'margin:0'},'Each squadron gets its own copy, with its squadron name and letterhead, on its A3 page. They can download it as is or load it into their builder to adjust. Squadrons with no A3 signed in yet are ticked.'),
+    h('div',{class:'fgrid'},fld(st,'title','Plan title',{wide:true}),fld(st,'note','Note to squadrons (optional)',{type:'textarea',rows:2,wide:true,ph:'Use this until your A3 is assigned; adjust the dates to your schedule.'})),
+    h('div',{class:'row',style:'flex-wrap:wrap;gap:6px'},SQS().map(u=>h('label',{class:'ck',style:'min-width:150px'},h('input',{type:'checkbox',checked:!!st.to[u],onchange:e=>{ st.to[u]=e.target.checked; render(); }}),u,hasA3(u)?null:h('span',{class:'chip sun',style:'margin-left:4px'},'No A3 yet')))),
+    h('div',{class:'row'},h('button',{class:'btn sm',onclick:()=>{ SQS().forEach(u=>st.to[u]=true); render(); }},'All'),h('button',{class:'btn sm',onclick:()=>{ SQS().forEach(u=>st.to[u]=!hasA3(u)); render(); }},'Only squadrons with no A3'),h('button',{class:'btn sm',onclick:()=>{ SQS().forEach(u=>st.to[u]=false); render(); }},'None')),
+    tids.length?h('label',{class:'ck'},h('input',{type:'checkbox',checked:st.done,onchange:e=>st.done=e.target.checked}),`Also mark ${tids.map(id=>`“${(S.items.get(id)||{}).title}”`).join(' and ')} complete for these squadrons`):h('div',{class:'small muted'},kind==='swe'?'Pick an event date inside a Silver Weekend to also close that weekend’s CONOP taskers.':''),
+    h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.presc=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:go},`Prescribe to ${plural(to.length,'squadron')}`))); }
+// the panel at the top of the STP and Silver Weekend builders
+function gplanPanel(kind,d){ const all=gplans(kind); const grp=isGroupStaff(); const u=myUnit(); const mine=grp?all:all.filter(p=>(p.units||[]).includes(u));
+  const dl=async(p,unit)=>{ const x=planFor(p,unit); try{ const doc=kind==='stp'?await buildMemo(stpMemo(x)):await buildExecConop(x); const blob=new Blob([await doc.save()],{type:'application/pdf'}); const fn=`${unit} ${kind==='stp'?'Spring 2027 Semester Training Plan':'Executive CONOP - '+(x.event||'Silver Weekend')}.pdf`; saveBlob(blob,fn); S.lastPdf={blob,fn,kind:kind==='stp'?'Semester Training Plan':'Executive CONOP',title:`${unit} ${GPLAN_KIND[kind]}`}; toast('PDF downloaded'); render(); }catch(e){ console.error(e); toast('Couldn’t build it: '+e.message); } };
+  const load=p=>{ B[kind]=planFor(p,grp?p.data.unit:u); bsave(); toast('Loaded into the builder below'); render(); };
+  if(!grp&&!mine.length) return null;
+  return h('div',{class:'panel',style:'border-left:4px solid var(--gold,#C99A2E)'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},grp?`Plans Group A3 has prescribed (${mine.length})`:'Plans from Group A3'),grp&&canPrescribe()?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.presc=null; openDialog(()=>prescribeForm(kind,d)); }},'Prescribe this plan to squadrons…'):null),
+    grp?h('p',{class:'small muted',style:'margin:4px 0 0'},'Build the plan below for any squadron, then prescribe it. Each squadron’s copy uses its own name.'):h('p',{class:'small muted',style:'margin:4px 0 0'},'Group A3 prescribed this plan for your squadron. Use it as is, or load it into the builder below and adjust it.'),
+    mine.length?h('div',{class:'stack',style:'margin-top:8px;gap:8px'},mine.map(p=>h('div',{class:'row',style:'border-top:1px solid var(--line);padding-top:8px;flex-wrap:wrap'},
+      h('div',{style:'flex:1;min-width:220px'},h('b',null,p.title),h('div',{class:'small muted'},`From ${p.fromName||'Group A3'} · ${fmtShort(String(p.at||p.k).slice(0,10))}${grp?' · to '+(p.units||[]).join(', '):''}`),p.note?h('div',{class:'small'},p.note):null),
+      h('button',{class:'btn sm',onclick:()=>dl(p,grp?(p.units||[])[0]||p.data.unit:u)},grp?'Preview PDF':'Download PDF'),h('button',{class:'btn sm',onclick:()=>load(p)},grp?'Load to edit':'Load into my builder'),
+      grp&&canPrescribe()?confirmBtn('Withdraw',async()=>{ await putRec('items',{...p,withdrawn:true}); toast('Withdrawn'); }):null))):null); }
+
 function a3Tool(v){ return v==='guide'?a3Guidance():v==='mastery'?a3Mastery():v==='sched'?a3Schedule():v==='stp'?builderSTP():v==='swe'?builderSWE():v==='aar'?builderAAR():v==='store'?storageRoom():null; }
 function aarFrom(u,x){ const P=a3plan(); B.aar={unit:u,date:today(),title:x.title,when:x.date,where:x.loc||'',count:'',oic:x.opr||'',summary:'',res:Object.fromEntries((x.obj||[]).map(id=>[id,'Met'])),sustain:'',improve:'',safety:'',equip:'',recs:'',poc:'',sig1:mySig().sig1,sig2:mySig().sig2,schedId:x.id}; ls('builder',B); S.sub['divv_A3']='aar'; render(); }
 </script>
@@ -2376,7 +2413,9 @@ const gateCode=()=>S.demo?(DEMO.code||'demo'):ADM_R.code;
 // Group A3 has two seats; Group Stan/Eval has four (Officer, Assistant Officer and two NCOICs)
 // Each squadron division (A1, A2, A3, A4/6, Stan/Eval) has a Division Chief (jobs/{post}) and an Assistant Officer (jobs/{post}#2)
 const ASST_DIVS=['A1','A2','A3','A46','SE'];
-const hasAsst=post=>{ const [u,c]=String(post).split(':'); return u!==GROUP&&ASST_DIVS.includes(c); };
+// Group A3's two seats have their own titles: seat 1 MAE Officer (major assessments and events), seat 2 Training Officer
+const SEAT_NAMES={'G2:A3':['A3 MAE Officer','A3 Training Officer']};
+const hasAsst=post=>{ const [u,c]=String(post).split(':'); return (u!==GROUP&&ASST_DIVS.includes(c))||!!SEAT_NAMES[post]; };
 const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:hasAsst(post)||c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
 async function rosterFree(slot){ if(!slot||S.demo) return; await FB.fs.doc('jobs/'+slot).delete().catch(()=>{}); }
 async function setGateCode(code){ const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.'); const old=gateCode();
@@ -2447,7 +2486,7 @@ function umdPanel(){ watchRoster(); const mems=allMembers(); const units=UNITS()
   const holders=post=>mems.filter(m=>(m.posts||[]).includes(post));
   const jobs=jobsAll(); const rows=[]; units.forEach(u=>umdJobs().forEach(([c,l])=>{ const post=u+':'+c; const hs=holders(post);
     if(hasAsst(post)){ const isA=m=>jobs.some(j=>j.id===post+'#2'&&j.by===m.email); const ch=hs.filter(m=>!isA(m)), as=hs.filter(isA);
-      (ch.length?ch:[null]).forEach(m=>rows.push({u,c,l,post,m})); (as.length?as:[null]).forEach(m=>rows.push({u,c,l:asstLabel(l),post,m})); return; }
+      const [l1,l2]=SEAT_NAMES[post]||[l,asstLabel(l)]; (ch.length?ch:[null]).forEach(m=>rows.push({u,c,l:l1,post,m})); (as.length?as:[null]).forEach(m=>rows.push({u,c,l:l2,post,m})); return; }
     if(hs.length) hs.forEach(m=>rows.push({u,c,l,post,m})); else rows.push({u,c,l,post,m:null}); }));
   mems.filter(m=>(m.posts||[]).includes(GROUP+':PP')).forEach(m=>rows.push({u:'PP',c:'PP',l:'Permanent Party',post:GROUP+':PP',m}));
   const vis=rows.filter(r=>(only==='all'||(only==='open'?!r.m:!!r.m))&&(!q||norm(`${r.u} ${r.l} ${r.m?r.m.name+' '+r.m.email:''}`).includes(q)));
@@ -2883,9 +2922,9 @@ function signInPanel(){
   if(FB.state==='verify') return h('div',{class:'panel lock'},logo,h('h2',{class:'pg'},'Use Google to sign in'),h('p',{class:'muted'},'Email-and-password sign-in has been replaced by Google sign-in. Sign out, then choose Sign in with Google.'),h('button',{class:'btn pri',style:'margin:0 auto;display:block',onclick:fbSignOut},'Sign out and use Google'));
   if(FB.state==='pending'){ const c=S.edit.claim||(S.edit.claim={name:'',code:'',unit:'',pos:'',msg:'',sent:false});
     const isPPu=c.unit==='PP'; const asst=/#A$/.test(c.pos||''); const pos=(c.pos||'').replace(/#A$/,''); const post=isPPu?GROUP+':PP':(c.unit&&pos?c.unit+':'+pos:'');
-    const sqU=c.unit&&c.unit!==GROUP; if(asst&&!sqU) c.pos=pos;
-    const jobOpts=[...CMD.map(([k,l])=>[k,l]),...DIVS().filter(([k])=>k!=='FS').flatMap(([k,l])=>sqU&&ASST_DIVS.includes(k)?[[k,l+' Division Chief'],[k+'#A',l+' Assistant Officer']]:[[k,l+' Division Chief']]),['FS','First Sergeant']];
-    const go=async()=>{ c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,c.code,post,asst&&sqU); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
+    const sqU=c.unit&&c.unit!==GROUP, gA3=c.unit===GROUP; if(asst&&!sqU&&!(gA3&&pos==='A3')) c.pos=pos;
+    const jobOpts=[...CMD.map(([k,l])=>[k,l]),...DIVS().filter(([k])=>k!=='FS').flatMap(([k,l])=>sqU&&ASST_DIVS.includes(k)?[[k,l+' Division Chief'],[k+'#A',l+' Assistant Officer']]:gA3&&SEAT_NAMES[GROUP+':'+k]?[[k,SEAT_NAMES[GROUP+':'+k][0]],[k+'#A',SEAT_NAMES[GROUP+':'+k][1]]]:[[k,l+' Division Chief']]),['FS','First Sergeant']];
+    const go=async()=>{ c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,c.code,post,asst&&(sqU||gA3)); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
       if(r.ok){ c.msg=''; toast('Welcome to the Group 2 Hub'); return; }
       c.msg=r.err==='code'?'code':r.err==='taken'?'taken':r.err==='net'?'The site couldn’t check right now. Check your connection and try again.':r.err; render(); };
     const ask=async()=>{ try{ await FB.fs.doc('requests/'+S.email).set({email:S.email,name:prettyName(c.name).slice(0,90),post,note:(c.note||'').trim().slice(0,120),uid:FB.user.uid,created:new Date().toISOString()}); c.sent=true; render(); }catch(e){ toast('Couldn’t send the request. Try again.'); } };
