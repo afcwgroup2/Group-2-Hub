@@ -299,12 +299,20 @@ const SQS=()=>UNITS().filter(u=>u!==GROUP);
 const DIVS=()=>cfg().divs&&cfg().divs.length?cfg().divs:DEFAULT_DIVS;
 const divLabel=c=>c==='PP'?'Permanent Party':/^P/.test(c)&&CMD.find(x=>x[0]===c.slice(1))?'Group '+CMD.find(x=>x[0]===c.slice(1))[1]:c==='ALL'?'All divisions':c==='CC'?'Squad Coms':c==='COS'?'Chiefs of Staff':c==='SEL'?'SELs':c==='CMD'?'Command staff':(DIVS().find(d=>d[0]===c)||[c,c])[1];
 const unitLabel=u=>u===GROUP?'Group 2':u==='ALL'?'All squadrons':u;
-function postLabel(p){ const [u,c]=String(p).split(':'); if(c==='PP') return 'Permanent Party'; const cmd=CMD.find(x=>x[0]===c);
+/* Group division staff: a general "Staff" job in Group A1, A2, A3 and A4/6 (post G2:A3S and so on). Unlimited seats.
+   Staff see what their division chief sees, but only answer taskers their chief sends them by name. (Stan/Eval's
+   Assistant Officer and NCOIC seats are its staff.) */
+const STAFF_DIVS=['A1','A2','A3','A46'];
+const isStaffPost=p=>{ const [u,c]=String(p).split(':'); return u===GROUP&&/S$/.test(c||'')&&STAFF_DIVS.includes(c.slice(0,-1)); };
+const staffBase=p=>String(p).split(':')[1].slice(0,-1);
+const isDivStaff=(c,m=ME())=>m.posts.includes(GROUP+':'+c+'S');
+const leadsDiv=(c,m=ME())=>m.posts.includes(GROUP+':'+c);
+function postLabel(p){ if(isStaffPost(p)) return `Group ${divLabel(staffBase(p))} Staff`; const [u,c]=String(p).split(':'); if(c==='PP') return 'Permanent Party'; const cmd=CMD.find(x=>x[0]===c);
   const who=u===GROUP?'Group':u; if(cmd) return `${who} ${cmd[1]}`; if(c==='FS') return `${who} First Sergeant`; return `${who} ${divLabel(c)} Division Chief`; }
 // everything the rules look at, worked out from the list of posts (saved on the person's access record by an admin)
 function derive(posts){ posts=[...new Set((posts||[]).filter(p=>/^[A-Za-z0-9]+:[A-Za-z0-9]+$/.test(p)))];
   const cmdUnits=[],unitDivs=[],divs=[],units=[],gDivs=[];
-  posts.forEach(p=>{ const [u,c]=p.split(':'); if(c==='PP') return; if(!units.includes(u)) units.push(u);
+  posts.forEach(p=>{ let [u,c]=p.split(':'); if(c==='PP') return; if(isStaffPost(p)) c=staffBase(p); if(!units.includes(u)) units.push(u);
     if(CMD_CODES.includes(c)){ if(!cmdUnits.includes(u)) cmdUnits.push(u); }
     else { unitDivs.push(u+':'+c); if(!divs.includes(c)) divs.push(c); if(u===GROUP&&!gDivs.includes(c)) gDivs.push(c); } });
   return {posts,cmdUnits,unitDivs,divs,units,gDivs}; }
@@ -543,7 +551,7 @@ function renderTabs(){
 
 // View-as picker for site admins: every job on the site, Group first, then each squadron
 function viewAsPicker(){ if(!S.realAdmin||S.demo) return null;
-  const grp=[...CMD.map(([c,l])=>[GROUP+':'+c,'Group '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[GROUP+':'+c,'Group '+(SEAT_NAMES[GROUP+':'+c]?SEAT_NAMES[GROUP+':'+c].join(' / '):l)]),[GROUP+':FS','Group First Sergeant'],[GROUP+':PP','Permanent Party']];
+  const grp=[...CMD.map(([c,l])=>[GROUP+':'+c,'Group '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[GROUP+':'+c,'Group '+(SEAT_NAMES[GROUP+':'+c]?SEAT_NAMES[GROUP+':'+c].join(' / '):l)]),...STAFF_DIVS.map(c=>[GROUP+':'+c+'S',`Group ${divLabel(c)} Staff`]),[GROUP+':FS','Group First Sergeant'],[GROUP+':PP','Permanent Party']];
   // squadron jobs are the same in every squadron, so one generic list; it previews with a sample squadron's data
   const U=SQS()[0], sq=[...CMD.map(([c,l])=>[U+':'+c,'Squadron '+l]),...DIVS().filter(([c])=>c!=='FS').map(([c,l])=>[U+':'+c,'Squadron '+l+(ASST_DIVS.includes(c)?' (Chief or Asst)':'')]),[U+':FS','Squadron First Sergeant']];
   return h('label',{class:'small row',style:'gap:4px'},'View as',h('select',{onchange:e=>setViewAs(e.target.value)},h('option',{value:'',selected:!S.viewAs},'Me (site admin)'),
@@ -606,7 +614,8 @@ function reviewQueue(){ if(!S.signedIn) return []; return ackList().filter(a=>a.
 // submissions Group sent back to this person's unit
 function returnedToMe(){ if(!S.signedIn) return []; return ackList().filter(a=>a.status==='Returned'&&(t=>t&&myAckUnits(t).includes(a.sq))(S.items.get(a.tid))); }
 
-const taskers=()=>[...S.items.values()].filter(x=>x.t==='task');
+// a division's internal taskers (a Group division chief tasking their own staff by name) are seen only inside that division
+const taskers=()=>[...S.items.values()].filter(x=>x.t==='task'&&(!x.internal||ME().gDivs.includes(x.div)));
 const papers=()=>[...S.items.values()].filter(x=>x.t==='paper');
 const targetUnits=t=>t.sq==='ALL'?SQS():[t.sq];
 // A training tasker (a document) that was closed with nothing attached isn't done: it reads as open again so the squadron
@@ -616,10 +625,10 @@ const ackOf=(t,u)=>{ const a=S.acks.get(t.id+'__'+u); if(!a||!t||!t.auto||t.conf
 const ackStatus=(t,u)=>(ackOf(t,u)||{}).status||'';
 // units this viewer answers for on a tasker: units they actually belong to and can act for in that division
 // a tasker to Group staff is answered only by the person(s) holding that Group job (and only the lead, if one was picked)
-const myAckUnits=t=>{ if(t.sq===GROUP){ const post=GROUP+':'+(/^P/.test(t.div)?t.div.slice(1):t.div); if(!ME().posts.includes(post)) return []; if(t.lead&&t.lead!==S.email) return []; return [GROUP]; }
+const myAckUnits=t=>{ if(t.sq===GROUP){ if(t.internal) return t.lead===S.email&&ME().gDivs.includes(t.div)?[GROUP]:[]; const post=GROUP+':'+(/^P/.test(t.div)?t.div.slice(1):t.div); if(!ME().posts.includes(post)) return []; if(t.lead&&t.lead!==S.email) return []; return [GROUP]; }
   return targetUnits(t).filter(u=>ME().units.includes(u)&&tDivs(t).some(d=>canWrite(u,d))); };
 // overseer: whoever sent it, and Group staff for Group-level taskers in their lane
-const isTaskOverseer=t=>t.own===S.uid||(t.sq===GROUP?groupTargets().includes(t.div):(t.sq==='ALL'||t.up)&&taskAudiences().includes(t.div));
+const isTaskOverseer=t=>t.own===S.uid||(t.internal?leadsDiv(t.div)&&t.lead!==S.email:t.sq===GROUP?groupTargets().includes(t.div):(t.sq==='ALL'||t.up)&&taskAudiences().includes(t.div));
 function taskerDoneForMe(t){ if(t.closed) return true; const mine=myAckUnits(t);
   if(mine.length&&!isTaskOverseer(t)) return mine.every(u=>isDoneSt(ackStatus(t,u)));
   return targetUnits(t).every(u=>isDoneSt(ackStatus(t,u))); }
@@ -673,11 +682,45 @@ function homeOverview(){
         soon.length?h('ul',{class:'list'},soon.map(x=>h('li',{class:'click',style:'cursor:pointer',onclick:()=>openDialog(()=>taskerCard(S.items.get(x.id)||x))},h('div',{class:'grow'},h('b',null,x.title),h('div',{class:'small muted'},`From ${x.fromPost?postLabel(x.fromPost):x.fromName||'—'}${x.pocName?' · POC '+x.pocName:''}${x.sq===GROUP?'':' → '+unitLabel(x.sq)+' · '+divLabel(x.div)}`)),dueChip(x.due)))):h('p',{class:'muted'},open.length?`Nothing due in the next 10 days. ${plural(open.length,'tasker')} open further out: see All taskers.`:gStaff?'No taskers sent to you right now.':'Nothing open. Nice.')),
       gStaff?null:h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},back.length&&!wait.length?'Returned to you':'Submissions to review'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>goFiles()},'Files')),
         (wait.length||back.length)?h('ul',{class:'list'},[...back,...wait].slice(0,10).map(a=>{ const t=S.items.get(a.tid)||{}; return h('li',null,stChip(a.status),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openDialog(()=>taskerCard(S.items.get(a.tid)))},t.title||'Tasker'),h('div',{class:'small muted'},`${a.sq} · ${divLabel(a.div)} · ${plural(filesOf(a).length,'file')}${a.status==='Returned'&&a.reviewNote?' · '+a.reviewNote:''}`))); })):h('p',{class:'muted'},'Nothing waiting on you.'))),
+    ...divisionPanels(),
     ME().posts.includes(GROUP+':EX')?allSubmissionsPanel():null,
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0'},'Coming up'),h('span',{class:'spacer'}),h('button',{class:'btn sm',onclick:()=>go('cal')},'Calendar')),
       evs.length?h('ul',{class:'list'},evs.slice(0,12).map(e=>h('li',null,h('span',{class:'mono small',style:'width:84px;flex:none'},fmtShort(e.start)),h('div',{class:'grow'},h('button',{class:'linkbtn',onclick:()=>openEvent(e)},e.title),h('div',{class:'small muted'},`${unitLabel(e.sq)} · ${divLabel(e.div)} · ${e.kind||'Event'}`)),e.up&&e.sq!==GROUP?h('span',{class:'chip sky'},'Shared with Group'):e.pub?h('span',{class:'chip sun'},'Group-wide'):null))):h('p',{class:'muted'},'Nothing on the calendars you can see in the next three weeks.'))
   );
 };
+/* ---- Group division teams: the chief, Assistant Officer / seats and staff, with every active tasker in the division ----
+   Shown on My Board for everyone in the division. The chief (anyone holding the division job itself) can task staff by name;
+   those taskers stay inside the division. Taskers Group sends to the division go to the chief; staff see them, view only. */
+const divTeam=c=>(S.dir.people||[]).filter(p=>(p.posts||[]).some(po=>po===GROUP+':'+c||po===GROUP+':'+c+'S')).map(p=>({...p,staff:(p.posts||[]).includes(GROUP+':'+c+'S')&&!(p.posts||[]).includes(GROUP+':'+c)}))
+  .sort((a,b)=>(a.staff-b.staff)||String(a.name).localeCompare(String(b.name)));
+function divisionPanels(){ const m=ME(); if(!S.signedIn||isGroupCmd(m)) return []; return m.gDivs.filter(c=>c!=='FS').map(divisionPanel); }
+function divisionPanel(c){ const team=divTeam(c), chief=leadsDiv(c);
+  const act=taskers().filter(t=>t.sq===GROUP&&t.div===c&&!t.closed&&!isDoneSt(ackStatus(t,GROUP))).sort((a,b)=>(a.due||'9').localeCompare(b.due||'9'));
+  const who=t=>t.internal?(t.leadName||'Staff'):t.leadName?t.leadName:'Division chief';
+  return h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`Group ${divLabel(c)} team`),chief?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.st=null; openDialog(()=>staffTaskForm(c)); }},'+ Task my staff'):null),
+    h('div',{class:'small muted'},chief?'Your division. Taskers you send your staff stay inside the division; nobody else tracks them.':'Your division. Taskers sent to your division chief are view only; the ones assigned to you are on your list above.'),
+    h('div',{class:'grid2',style:'margin-top:8px'},
+      h('div',null,h('div',{class:'small',style:'font-weight:600;margin-bottom:4px'},`Roster (${team.length})`),
+        team.length?h('ul',{class:'list'},team.map(p=>{ const open=act.filter(t=>t.internal&&t.lead===p.email&&!isDoneSt(ackStatus(t,GROUP))).length;
+          return h('li',null,h('div',{class:'grow'},h('b',null,prettyName(p.name)),h('div',{class:'small muted'},p.staff?`Group ${divLabel(c)} Staff`:(p.posts||[]).filter(po=>po.startsWith(GROUP+':')).map(postLabel).join(' · '))),open?h('span',{class:'chip sun'},plural(open,'open tasker')):null); })):h('p',{class:'muted small'},'Nobody has signed in to this division yet.')),
+      h('div',null,h('div',{class:'small',style:'font-weight:600;margin-bottom:4px'},`Active taskers (${act.length})`),
+        act.length?h('ul',{class:'list'},act.map(t=>{ const st=ackStatus(t,GROUP); return h('li',{class:'click',style:'cursor:pointer',onclick:()=>openDialog(()=>taskerCard(S.items.get(t.id)||t))},
+          h('div',{class:'grow'},h('b',null,t.title),h('div',{class:'small muted'},`${t.internal?'Staff tasker → ':'From '+(t.fromPost?postLabel(t.fromPost):t.fromName||'Group')+' → '}${who(t)} · ${ST_LABEL[st]||'Not started'}`)),dueChip(t.due,isDoneSt(st))); })):h('p',{class:'muted small'},'No active taskers in the division.')))); }
+function staffTaskForm(c){ const team=divTeam(c).filter(p=>p.email!==S.email); const st=S.edit.st||(S.edit.st={title:'',details:'',due:'',link:'',to:{}});
+  const send=async()=>{ const to=team.filter(p=>st.to[p.email]); if(!st.title.trim()) return toast('Name the tasker.'); if(!to.length) return toast('Pick at least one person.');
+    const batch=uid(), created=new Date().toISOString(), fromPost=ME().posts.find(p=>p===GROUP+':'+c)||GROUP+':'+c;
+    for(const p of to) await putRec('items',{t:'task',sq:GROUP,div:c,up:false,k:st.due||'9999',title:st.title.trim(),details:st.details.trim(),due:st.due,link:st.link.trim(),file:null,lead:p.email,leadName:prettyName(p.name),internal:true,batch,fromPost,fromName:myName(),created,closed:false});
+    S.edit.st=null; closeDialog(); toast(`Sent to ${plural(to.length,'person','people')}`); };
+  return h('div',{class:'stack'},h('h3',{style:'margin:0'},`Task my staff · Group ${divLabel(c)}`),
+    h('p',{class:'small muted',style:'margin:0'},'Each person gets their own copy. Only your division sees these. If they attach a document you review it; otherwise it’s complete when they submit.'),
+    h('div',{class:'fgrid'},h('label',{class:'f wide'},'Tasker',h('input',{type:'text',value:st.title,oninput:e=>st.title=e.target.value})),
+      h('label',{class:'f wide'},'Details',h('textarea',{rows:3,oninput:e=>st.details=e.target.value},st.details)),
+      h('label',{class:'f'},'Due',h('input',{type:'date',value:st.due,oninput:e=>st.due=e.target.value})),
+      h('label',{class:'f'},'Link (optional)',h('input',{type:'url',placeholder:'https://',value:st.link,oninput:e=>st.link=e.target.value}))),
+    h('div',null,h('div',{class:'row'},h('b',{class:'small',style:'flex:1'},'Send to'),team.length?h('button',{class:'btn sm',onclick:()=>{ const all=team.every(p=>st.to[p.email]); team.forEach(p=>st.to[p.email]=!all); render(); }},'All / none'):null),
+      team.length?h('div',{class:'stack',style:'gap:4px;margin-top:4px'},team.map(p=>h('label',{class:'ck'},h('input',{type:'checkbox',checked:!!st.to[p.email],onchange:e=>{ st.to[p.email]=e.target.checked; }}),h('span',null,prettyName(p.name),h('span',{class:'small muted'},' · '+(p.staff?'Staff':(p.posts||[]).filter(po=>po.startsWith(GROUP+':')).map(postLabel).join(', ')))))))
+        :h('p',{class:'muted small'},'Nobody else is on your roster yet. Staff appear here once they sign in with your division’s Staff job.')),
+    h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:closeDialog},'Cancel'),h('button',{class:'btn pri',onclick:send},'Send'))); }
 // Group Executive Officer: every paperwork line Group can see, newest first, grouped by where it is
 function allSubmissionsPanel(){ const f=S.sub.alls||'review'; const order={Done:0,Returned:1,Working:2,Accepted:3};
   const l=ackList().filter(a=>f==='all'?(a.status||filesOf(a).length):a.status==='Done').sort((x,y)=>(order[x.status]??9)-(order[y.status]??9)||String(y.when||'').localeCompare(String(x.when||'')));
@@ -722,6 +765,7 @@ function taskerCard(t){
     (t.link||t.file)?h('div',{class:'row'},linkChip(t.link),fileChip(t.file)):null,
     groupView&&vis.length>1?h('div',{class:'sqgrid'},vis.map(u=>{ const a=ackOf(t,u)||{}; return h('div',{class:'sq '+(a.status||''),title:a.note||''},u,h('small',null,ST_LABEL[a.status||''])); })):null,
     groupView&&t.sq!==GROUP?answersList(t,vis):null,
+    t.sq===GROUP&&isTaskOverseer(t)?answersList(t,[GROUP]):null,
     t.sq===GROUP&&!mine.length?h('div',{class:'small'},'Status: ',stChip(ackStatus(t,GROUP)),' ',ackStatus(t,GROUP)==='Accepted'?h('b',null,'Complete'):ST_LABEL[ackStatus(t,GROUP)]):null,
     mine.length?h('div',{class:'stack',style:'gap:6px'},mine.map(u=>ackRow(t,u))):null,
     h('div',{class:'row'},linkRow('task',t),h('span',{class:'spacer'}),...(canManageTask(t)?[
@@ -732,9 +776,9 @@ function taskerCard(t){
 function reviewAck(t,a,status,note){ return putRec('acks',{...a,status,reviewNote:note||'',reviewer:myName(),reviewedAt:new Date().toISOString()}).then(()=>toast(status==='Accepted'?`Accepted ${a.sq}`:`Returned to ${a.sq}`)); }
 function answersList(t,units){ const l=units.map(u=>[u,ackOf(t,u)]).filter(([u,a])=>a&&(a.status||a.note||filesOf(a).length)); if(!l.length) return null;
   const waiting=l.filter(([u,a])=>a.status==='Done').length;
-  return h('details',{class:'box',open:waiting?true:null},h('summary',{class:'small'},`Squadron submissions (${l.length})`,waiting?h('span',{class:'chip sky',style:'margin-left:6px'},`${waiting} to review`):null),
+  return h('details',{class:'box',open:waiting?true:null},h('summary',{class:'small'},units.length===1&&units[0]===GROUP?'Submission':`Squadron submissions (${l.length})`,waiting?h('span',{class:'chip sky',style:'margin-left:6px'},`${waiting} to review`):null),
     h('div',{class:'stack',style:'gap:8px;margin-top:8px'},l.map(([u,a])=>{ const k='rv_'+t.id+u; const rv=S.edit[k]||(S.edit[k]={note:''});
-      return h('div',{class:'ackbox'},h('div',{class:'row'},h('b',{style:'min-width:46px'},u),stChip(a.status),h('span',{class:'small muted'},ST_LABEL[a.status||'']),h('span',{class:'spacer'}),a.who?h('span',{class:'small muted'},`${a.who}${a.when?' · '+fmtShort(localDay(a.when)):''}`):null),
+      return h('div',{class:'ackbox'},h('div',{class:'row'},h('b',{style:'min-width:46px'},u===GROUP?(t.leadName||'Group'):u),stChip(a.status),h('span',{class:'small muted'},ST_LABEL[a.status||'']),h('span',{class:'spacer'}),a.who?h('span',{class:'small muted'},`${a.who}${a.when?' · '+fmtShort(localDay(a.when)):''}`):null),
         a.note?h('div',{class:'small preline'},a.note):null,(a.link||filesOf(a).length)?h('div',{class:'row'},linkChip(a.link),filesOf(a).map(fileChip)):null,
         a.reviewNote?h('div',{class:'small muted'},`${a.status==='Returned'?'Returned':'Reviewed'} by ${a.reviewer}: ${a.reviewNote}`):null,
         isTaskOverseer(t)&&['Done','Accepted','Returned'].includes(a.status)?h('div',{class:'row'},h('input',{type:'text',placeholder:'Note back to the squadron (required to return)',value:rv.note,style:'flex:1;min-width:200px',oninput:e=>rv.note=e.target.value}),
@@ -747,12 +791,12 @@ function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak
   const hasDoc=()=>filesOf(a).length>0||!!ed.link.trim();
   // training taskers (plans, CONOPs, 2977s, AARs) are documents: they can't be submitted empty and always go to review
   const needDoc=!!t.auto&&!t.confirm&&t.sq!==GROUP;
-  const autoAcc=()=>!needDoc&&(t.sq===GROUP||!hasDoc());
+  const autoAcc=()=>!needDoc&&!hasDoc();
   const save=async(status,extra={})=>{ if(status==='Done'&&needDoc&&!hasDoc()) return toast('Attach the document first (upload the file or paste its link).'); const auto=autoAcc(); if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
     await putRec('acks',{...base,files:filesOf(a),file:null,...extra,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
   const addFiles=async list=>{ const out=filesOf(a); for(const f of list){ const up=await uploadFile(f,{sq:u,div:t.div,c:'item',up:true}); if(up) out.push(up); } await save(st||'Working',{files:out}); };
-  const auto=t.sq===GROUP, noReview=autoAcc();
-  const locked=st==='Accepted'||(auto&&st==='Done');
+  const auto=t.sq===GROUP, noReview=autoAcc(); const reviewer=t.internal?'your division chief':auto?'the person who sent it':'Group (the division chief or Exec)';
+  const locked=st==='Accepted';
   return h('div',{class:'ackbox'},h('div',{class:'row'},h('b',{style:'min-width:46px'},u),stChip(st,t.due&&daysTo(t.due)<0),h('b',{class:'small'},ST_LABEL[st]),h('span',{class:'spacer'}),a.who?h('span',{class:'small muted'},`${a.who}${a.when?' · '+fmtShort(localDay(a.when)):''}`):null),
     st==='Returned'?h('div',{class:'banner bad small',style:'margin:0'},h('b',null,'Returned by '+(a.reviewer||'Group')+': '),a.reviewNote||'See the tasker.',' Fix it and submit again.'):null,
     locked?h('div',{class:'banner ok small',style:'margin:0'},h('b',null,auto||!a.reviewer?'Complete':'Accepted'),a.reviewer?' by '+a.reviewer:'',a.reviewNote?': '+a.reviewNote:''):null,
@@ -766,8 +810,8 @@ function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak
       t.confirm?h('label',{class:'ck',style:'background:var(--sun-soft);padding:10px 12px;border-radius:10px'},h('input',{type:'checkbox',checked:ed.ok,onchange:e=>{ ed.ok=e.target.checked; }}),h('span',null,h('b',null,'I confirm: '),t.confirm)):null,
       auto||t.confirm?null:h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit for review.'),
       a.emptyClose?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'Reopened: '),'this was submitted with nothing attached. Upload the document and submit it again.'):null,
-      st!=='Done'&&!auto?h('div',{class:'small muted'},needDoc&&!hasDoc()?'This tasker needs the document itself. Upload the file (or paste a link to it), then submit it for review.':noReview?'No document attached, so this is marked complete when you submit.':'📎 A document is attached, so this goes to Group (the division chief or Exec) for review.'):null,
-      h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},'Submitted. Waiting on Group review.'):null,
+      st!=='Done'?h('div',{class:'small muted'},needDoc&&!hasDoc()?'This tasker needs the document itself. Upload the file (or paste a link to it), then submit it for review.':noReview?'No document attached, so this is marked complete when you submit.':`📎 A document is attached, so this goes to ${reviewer} for review.`):null,
+      h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},`Submitted. Waiting on review by ${reviewer}.`):null,
         h('button',{class:'btn sm',onclick:()=>save(st==='Done'?'Working':st||'Working')},st==='Done'?'Withdraw to edit':'Save'),
         st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>{ if(t.confirm&&!ed.ok) return toast('Tick the box to confirm first.'); save('Done',t.confirm?{confirmed:true}:{}); }},noReview?'Submit and mark complete':'Submit for review'):null))); }
 function myPostFor(u,div){ const m=ME(); return m.posts.find(p=>p.startsWith(u+':')&&(CMD_CODES.includes(p.split(':')[1])||p.split(':')[1]===div))||m.posts.find(p=>p.startsWith(GROUP+':'))||m.posts[0]||''; }
@@ -1532,7 +1576,7 @@ function adminBackup(){ return h('div',{class:'panel stack'},h('h3',{style:'marg
     S.demo?null:h('label',{class:'btn'},'Restore from a backup…',h('input',{type:'file',accept:'.json,application/json',hidden:true,onchange:async e=>{ const f=e.target.files[0]; if(!f) return; try{ const data=JSON.parse(await f.text()); let n=0; for(const p in data){ if(p.split('/').length!==2) continue; const x={...data[p]}; if(typeof x.at==='number') x.at=firebase.firestore.Timestamp.fromMillis(x.at); await FB.fs.doc(p).set(x); n++; } toast(`Restored ${n} records`); }catch(x){ console.error(x); toast('Restore failed: '+(x.message||x)); } }})))); }
 
 /* ================= ADMIN: backups reminder, new term, site health ================= */
-const SITE_VERSION='2026.12.07d';
+const SITE_VERSION='2026.12.09a';
 const backupAge=()=>{ need('backupinfo'); const b=S.backupinfo; return b&&b.at?daysTo(b.at)*-1:null; };
 function backupNag(){ if(S.demo) return null; const a=backupAge(); if(a!=null&&a<30) return null;
   return h('div',{class:'banner warn small'},h('b',null,a==null?'No backup on record. ':`Last backup was ${a} days ago. `),'Download one now (Backup) and save it to Group 2’s private Teams files, never GitHub.'); }
@@ -2482,7 +2526,7 @@ const ASST_DIVS=['A1','A2','A3','A46','SE'];
 // Group A3's two seats have their own titles: seat 1 MAE Officer (major assessments and events), seat 2 Training Officer
 const SEAT_NAMES={'G2:A3':['A3 MAE Officer','A3 Training Officer']};
 const hasAsst=post=>{ const [u,c]=String(post).split(':'); return (u!==GROUP&&ASST_DIVS.includes(c))||!!SEAT_NAMES[post]; };
-const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'?[]:hasAsst(post)||c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
+const slotsFor=post=>{ const c=String(post).split(':')[1]; return c==='PP'||isStaffPost(post)?[]:hasAsst(post)||c==='A3'?[post,post+'#2']:post===GROUP+':SE'?[post,post+'#2',post+'#3',post+'#4']:[post]; };
 async function rosterFree(slot){ if(!slot||S.demo||previewBlock()) return; await FB.fs.doc('jobs/'+slot).delete().catch(()=>{}); }
 async function setGateCode(code){ if(previewBlock()) return; const c=normCode(code); if(c.length<6) return toast('Use at least 6 letters or numbers.'); const old=gateCode();
   if(S.demo){ DEMO.code=c; } else { await FB.fs.doc('gate/'+c).set({at:new Date().toISOString()}); await FB.fs.doc('secret/gate').set({code:c,at:new Date().toISOString()}); if(old&&old!==c) await FB.fs.doc('gate/'+old).delete().catch(()=>{}); ADM_R.code=c; }
@@ -3130,7 +3174,7 @@ function signInPanel(){
   if(FB.state==='pending'){ const c=S.edit.claim||(S.edit.claim={name:'',code:'',unit:'',pos:'',msg:'',sent:false});
     const isPPu=c.unit==='PP'; const asst=/#A$/.test(c.pos||''); const pos=(c.pos||'').replace(/#A$/,''); const post=isPPu?GROUP+':PP':(c.unit&&pos?c.unit+':'+pos:'');
     const sqU=c.unit&&c.unit!==GROUP, gA3=c.unit===GROUP; if(asst&&!sqU&&!(gA3&&pos==='A3')) c.pos=pos;
-    const jobOpts=[...CMD.map(([k,l])=>[k,l]),...DIVS().filter(([k])=>k!=='FS').flatMap(([k,l])=>sqU&&ASST_DIVS.includes(k)?[[k,l+' Division Chief'],[k+'#A',l+' Assistant Officer']]:gA3&&SEAT_NAMES[GROUP+':'+k]?[[k,SEAT_NAMES[GROUP+':'+k][0]],[k+'#A',SEAT_NAMES[GROUP+':'+k][1]]]:[[k,l+' Division Chief']]),['FS','First Sergeant']];
+    const jobOpts=[...CMD.map(([k,l])=>[k,l]),...DIVS().filter(([k])=>k!=='FS').flatMap(([k,l])=>sqU&&ASST_DIVS.includes(k)?[[k,l+' Division Chief'],[k+'#A',l+' Assistant Officer']]:gA3&&SEAT_NAMES[GROUP+':'+k]?[[k,SEAT_NAMES[GROUP+':'+k][0]],[k+'#A',SEAT_NAMES[GROUP+':'+k][1]],[k+'S',l+' Staff']]:gA3&&STAFF_DIVS.includes(k)?[[k,l+' Division Chief'],[k+'S',l+' Staff']]:[[k,l+' Division Chief']]),['FS','First Sergeant']];
     const go=async()=>{ c.busy=true; c.msg=''; render(); let r; try{ r=await claimJob(c.name,c.code,post,asst&&(sqU||gA3)); }catch(e){ console.warn(e); r={err:'net'}; } c.busy=false;
       if(r.ok){ c.msg=''; toast('Welcome to the Group 2 Hub'); return; }
       c.msg=r.err==='code'?'code':r.err==='taken'?'taken':r.err==='net'?'The site couldn’t check right now. Check your connection and try again.':r.err; render(); };

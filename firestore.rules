@@ -153,7 +153,7 @@ service cloud.firestore {
     // together with SITE_VERSION in index.html.
     match /health/{u} {
       allow read: if isMember() && request.auth.uid == u;
-      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.07d';
+      allow write: if isMember() && request.auth.uid == u && request.resource.data.keys().hasOnly(['v', 'at']) && request.resource.data.v == '2026.12.09a';
     }
     match /directory/{d} {
       allow read: if isMember();
@@ -173,15 +173,19 @@ service cloud.firestore {
       let c = post.split(':')[1];
       let cmd = c in ['CC', 'CD', 'CoS', 'SEL', 'EX', 'SUPT'];
       let pp = c == 'PP';
+      // Group division staff (G2:A1S, G2:A2S, G2:A3S, G2:A46S): the division's view, no seat
+      let staff = u == 'G2' && c in ['A1S', 'A2S', 'A3S', 'A46S'];
+      let base = c.replace('S$', '');
       return d.keys().hasOnly(['name', 'role', 'posts', 'cmdUnits', 'unitDivs', 'divs', 'units', 'gDivs', 'slot', 'gate', 'claimedAt'])
         && d.role == 'member' && d.name is string && d.name.size() > 2 && d.name.size() < 100
         && d.posts is list && d.posts.size() == 1 && post.matches('(G2|CS[0-9]{2}):[A-Za-z0-9]+')
         && d.gate is string && d.gate.size() > 0 && exists(/databases/$(database)/documents/gate/$(d.gate))
         && ((pp && u == 'G2' && d.cmdUnits == [] && d.unitDivs == [] && d.divs == [] && d.units == [] && d.gDivs == [] && d.slot == '')
           || (cmd && d.cmdUnits == [u] && d.unitDivs == [] && d.divs == [] && d.units == [u] && d.gDivs == [])
+          || (staff && d.cmdUnits == [] && d.unitDivs == ['G2:' + base] && d.divs == [base] && d.units == ['G2'] && d.gDivs == [base] && d.slot == '')
           || (!pp && !cmd && c in ['A1', 'A2', 'A3', 'A46', 'SE', 'FS'] && d.cmdUnits == [] && d.unitDivs == [post] && d.divs == [c] && d.units == [u]
               && ((u == 'G2' && d.gDivs == [c]) || (u != 'G2' && d.gDivs == []))))
-        && (pp || (d.slot in [post, post + '#2', post + '#3', post + '#4'] && !exists(jobPath(d.slot)) && getAfter(jobPath(d.slot)).data.by == em()));
+        && (pp || staff || (d.slot in [post, post + '#2', post + '#3', post + '#4'] && !exists(jobPath(d.slot)) && getAfter(jobPath(d.slot)).data.by == em()));
     }
     match /members/{e} {
       allow read: if isAdmin() || (signedIn() && e == em());
