@@ -481,17 +481,18 @@ async function uploadFile(file,meta){ if(previewBlock()) return null; if(file.si
   const id='f_'+uid(); const n=Math.max(1,Math.ceil(b64.length/PART));
   const base={sq:meta.sq,div:meta.div,c:meta.c,up:!!meta.up,pub:!!meta.pub,by:S.uid,own:S.uid};
   const info={name:file.name.slice(0,140),type:file.type||'application/octet-stream',size:file.size,n};
-  if(S.demo){ DEMO.files[id]={...base,info,b64}; return {id,...info}; }
+  if(S.demo){ DEMO.files[id]={...base,info,b64}; return {id,...info,at:new Date().toISOString()}; }
   try{ for(let i=0;i<n;i++) await withRetry(()=>FB.fs.doc(`fileparts/${id}_${i}`).set({...base,d:b64.slice(i*PART,(i+1)*PART),at:firebase.firestore.FieldValue.serverTimestamp()}));
-    await withRetry(()=>FB.fs.doc('files/'+id).set({...base,j:JSON.stringify(info),at:firebase.firestore.FieldValue.serverTimestamp()})); return {id,...info}; }
+    await withRetry(()=>FB.fs.doc('files/'+id).set({...base,j:JSON.stringify(info),at:firebase.firestore.FieldValue.serverTimestamp()})); return {id,...info,at:new Date().toISOString()}; }
   catch(e){ dbErr(e); return null; } }
+// a stored file's bytes as a Blob (null if it's gone)
+async function fileBlob(f){ let b64='',info=f;
+  if(S.demo){ const x=DEMO.files[f.id]; if(!x) return null; b64=x.b64; info=x.info; }
+  else { const m=await FB.fs.doc('files/'+f.id).get(); if(!m.exists) return null; info=JSON.parse(m.data().j);
+    for(let i=0;i<info.n;i++){ const p=await withRetry(()=>FB.fs.doc(`fileparts/${f.id}_${i}`).get()); if(!p.exists) throw new Error('missing part'); b64+=p.data().d; } }
+  const bin=atob(b64); const u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i); return new Blob([u8],{type:info.type}); }
 async function downloadFile(f,asName){ if(!f||!f.id) return;
-  try{ let b64='',info=f;
-    if(S.demo){ const x=DEMO.files[f.id]; if(!x) return toast('Sample record: there’s no real file behind it.'); b64=x.b64; info=x.info; }
-    else { const m=await FB.fs.doc('files/'+f.id).get(); if(!m.exists) return toast('That file was removed.'); info=JSON.parse(m.data().j);
-      for(let i=0;i<info.n;i++){ const p=await withRetry(()=>FB.fs.doc(`fileparts/${f.id}_${i}`).get()); if(!p.exists) throw new Error('missing part'); b64+=p.data().d; } }
-    const bin=atob(b64); const u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
-    saveBlob(new Blob([u8],{type:info.type}),asName||info.name); }
+  try{ const b=await fileBlob(f); if(!b) return toast(S.demo?'Sample record: there’s no real file behind it.':'That file was removed.'); saveBlob(b,asName||f.name); }
   catch(e){ console.warn(e); toast('Couldn’t open that file. You may not have access to it.'); } }
 async function deleteFile(f){ if(!f||!f.id) return; if(S.demo){ delete DEMO.files[f.id]; return; }
   try{ const n=f.n||1; for(let i=0;i<n;i++) await FB.fs.doc(`fileparts/${f.id}_${i}`).delete(); await FB.fs.doc('files/'+f.id).delete(); }catch(e){ console.warn(e); } }
@@ -793,7 +794,9 @@ function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak
   const needDoc=!!t.auto&&!t.confirm&&t.sq!==GROUP;
   const autoAcc=()=>!needDoc&&!hasDoc();
   const save=async(status,extra={})=>{ if(status==='Done'&&needDoc&&!hasDoc()) return toast('Attach the document first (upload the file or paste its link).'); const auto=autoAcc(); if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
-    await putRec('acks',{...base,files:filesOf(a),file:null,...extra,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
+    // each submission is stamped so Group's PP files can show only the latest version (files uploaded since the previous submission)
+    const sub=status==='Done'||(status==='Accepted'&&auto)?{prevSub:a.lastSub||'',lastSub:new Date().toISOString()}:{};
+    await putRec('acks',{...base,files:filesOf(a),file:null,...extra,...sub,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
   const addFiles=async list=>{ const out=filesOf(a); for(const f of list){ const up=await uploadFile(f,{sq:u,div:t.div,c:'item',up:true}); if(up) out.push(up); } await save(st||'Working',{files:out}); };
   const auto=t.sq===GROUP, noReview=autoAcc(); const reviewer=t.internal?'your division chief':auto?'the person who sent it':'Group (the division chief or Exec)';
   const locked=st==='Accepted';
@@ -2221,7 +2224,7 @@ function taskerPicker(pdf){ const want=({'Semester Training Plan':/^stp$/,'Execu
 // Build a PDF and attach it straight to a squadron's tasker, submitted for review (used by the Silver Weekend builder)
 async function submitPdfToTasker(tid,u,blob,fn,extra={}){ const t=S.items.get(tid); if(!t) return toast('That tasker isn’t posted yet.');
   const f=await uploadFile(new File([blob],fn,{type:'application/pdf'}),{sq:u,div:t.div,c:'item',up:true}); if(!f) return false; const a=ackOf(t,u)||{};
-  await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:'Done',files:[...filesOf(a).filter(x=>x.name!==fn),f],file:null,note:a.note||'Built on the Hub',who:myName(),when:new Date().toISOString(),reviewer:'',reviewNote:'',...extra});
+  await putRec('acks',{...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id,status:'Done',prevSub:a.lastSub||'',lastSub:new Date().toISOString(),files:[...filesOf(a).filter(x=>x.name!==fn),f],file:null,note:a.note||'Built on the Hub',who:myName(),when:new Date().toISOString(),reviewer:'',reviewNote:'',...extra});
   toast(`Submitted to “${t.title}” for Group review`); return true; }
 // where a builder lives
 function openBuilder(k){ if(!isGroupStaff()&&['stp','swe','aar','tplan','plan','funds'].includes(k)){ const lane=k==='funds'?'A46':'A3'; return goLane(lane,({tplan:'stp',plan:'stp',funds:'funds'})[k]||k); }
@@ -2339,8 +2342,16 @@ function ppForm(){ const st=S.edit.ppf||(S.edit.ppf={title:'',note:'',link:'',fi
    A3's training taskers sit under the Semester Training Plan and each Silver Training Weekend. */
 const PP_TABS=[['A1','A1'],['A2','A2'],['A3','A3'],['A46','A4/6'],['CMD','Command Staff']];
 const ppShort=t=>String(t.title||'').replace(/^STW #\d+[^:]*:\s*/,'').replace(/^./,c=>c.toUpperCase());
+/* Only a squadron's latest version reaches Group's PP files: the files uploaded since its previous submission. A resubmission with
+   no new file keeps what's attached. DD 2977s are one per event, so that tasker keeps every file. Older submissions (before
+   uploads were time-stamped) show their newest file only. */
+function latestFiles(t,a){ const fl=filesOf(a); if(fl.length<2||/_2977$/.test(t.id||'')) return fl;
+  const stamped=fl.filter(f=>f.at);
+  if(a.prevSub){ const nw=stamped.filter(f=>f.at>a.prevSub); if(nw.length) return nw; }
+  if(stamped.length===fl.length) return fl;
+  return stamped.length?stamped:fl.slice(-1); }
 function ppSubs(t){ const out=[]; for(const u of SQS()){ const a=ackOf({id:t.id},u); if(!a||!a.status||a.status==='Working') continue;
-    const fl=filesOf(a), base=`${u} – ${ppShort(t)}`; fl.forEach((f,i)=>out.push({u,a,f,name:base+(fl.length>1?` (${i+1})`:'')}));
+    const fl=latestFiles(t,a), base=`${u} – ${ppShort(t)}`; fl.forEach((f,i)=>out.push({u,a,f,name:base+(fl.length>1?` (${i+1})`:'')}));
     if(a.link) out.push({u,a,link:a.link,name:base+(fl.length?' (link)':'')});
     if(!fl.length&&!a.link) out.push({u,a,none:true,name:base}); }
   return out; }
@@ -2362,8 +2373,52 @@ function ppAutoFolders(c){ if(c==='CMD') return null;
   const items=[...train,...other.map(t=>ppTaskFolder(t))].filter(Boolean);
   return h('div',{class:'panel'},h('h3',{style:'margin:0'},'Squadron submissions'),h('div',{class:'small muted',style:'margin-bottom:8px'},'Filed automatically the moment a squadron submits a tasker. Nothing to accept or publish.'),
     items.length?h('div',{class:'stack',style:'gap:6px'},items):h('p',{class:'small muted'},'No taskers have gone to every squadron in this division yet.')); }
+/* ---- Save PP files to a folder on this computer (Chrome / Edge) ----
+   Pick a folder once. While the Hub is open, every PP file is kept there as Division/Folder/"CS15 – <tasker>.pdf": new
+   submissions are saved within a minute, and a squadron's resubmission replaces its old copy (same name), so the folder
+   always holds the latest versions. Only files this sync saved are ever replaced or removed. Browsers can't write to your
+   computer while the site is closed, so open the Hub to catch up. */
+const PPSYNC={dir:null,state:'off',busy:false,last:'',n:0};
+const ppSyncOK=()=>typeof window.showDirectoryPicker==='function';
+function idb(){ return new Promise((res,rej)=>{ const r=indexedDB.open('g2hub',1); r.onupgradeneeded=()=>r.result.createObjectStore('kv'); r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error); }); }
+async function kvGet(k){ try{ const d=await idb(); return await new Promise(res=>{ const q=d.transaction('kv').objectStore('kv').get(k); q.onsuccess=()=>res(q.result); q.onerror=()=>res(null); }); }catch(e){ return null; } }
+async function kvSet(k,v){ try{ const d=await idb(); await new Promise(res=>{ const tx=d.transaction('kv','readwrite'); v==null?tx.objectStore('kv').delete(k):tx.objectStore('kv').put(v,k); tx.oncomplete=res; tx.onerror=res; }); }catch(e){} }
+const safeSeg=x=>String(x||'').replace(/[\\/:*?"<>|\u0000-\u001f]/g,'-').replace(/\s+/g,' ').trim().slice(0,120)||'untitled';
+// every file PP can see, with the path it gets in the folder
+function ppAllEntries(){ const out=[]; const tab=c=>(PP_TABS.find(x=>x[0]===c)||[0,c])[1]; const extOf=n=>(String(n).match(/\.[A-Za-z0-9]{1,5}$/)||[''])[0];
+  for(const f of ppItems()) if(f.file&&f.file.id) out.push({path:[tab(f.div),'Published by Group',safeSeg(f.title)+extOf(f.file.name)],f:f.file});
+  const add=(segs,t)=>{ for(const x of ppSubs(t)) if(x.f) out.push({path:[...segs,safeSeg(x.name)+extOf(x.f.name)],f:x.f}); };
+  const stp=S.items.get('auto_stp'); if(stp) add(['A3','Semester Training Plan'],stp);
+  for(const w of STW_LIST()) for(const k of ['req','coord','exec','2977','aar']){ const t=S.items.get(`auto_stw${w.n}_${k}`); if(t) add(['A3',`Silver Training Weekend #${w.n}`,safeSeg(ppShort(t))],t); }
+  for(const [c] of PP_TABS) if(c!=='CMD') for(const t of taskers().filter(t=>t.sq==='ALL'&&t.div===c&&!t.internal&&!(c==='A3'&&/^auto_st/.test(t.id||'')))) add([tab(c),safeSeg(t.title)],t);
+  const seen=new Set(); return out.filter(e=>{ const k=e.path.join('/'); if(seen.has(k)) return false; seen.add(k); return true; }); }
+async function ppSyncInit(){ if(!ppSyncOK()||PPSYNC.dir) return; const d=await kvGet('ppDir'); if(!d) return; PPSYNC.dir=d;
+  try{ PPSYNC.state=(await d.queryPermission({mode:'readwrite'}))==='granted'?'on':'paused'; }catch(e){ PPSYNC.state='paused'; } if(PPSYNC.state==='on') ppSyncRun(); render(); }
+async function ppSyncPick(){ try{ const d=await window.showDirectoryPicker({id:'g2pp',mode:'readwrite'}); PPSYNC.dir=d; PPSYNC.state='on'; await kvSet('ppDir',d); toast(`Saving PP files to “${d.name}”`); ppSyncRun(true); render(); }catch(e){ if(e&&e.name!=='AbortError') toast('Couldn’t use that folder.'); } }
+async function ppSyncResume(){ try{ if((await PPSYNC.dir.requestPermission({mode:'readwrite'}))==='granted'){ PPSYNC.state='on'; ppSyncRun(true); } }catch(e){} render(); }
+async function ppSyncStop(){ PPSYNC.dir=null; PPSYNC.state='off'; await kvSet('ppDir',null); ls('ppSync',null); render(); toast('Stopped saving to your computer. Files already saved stay there.'); }
+async function ppSyncRun(loud){ if(PPSYNC.state!=='on'||PPSYNC.busy||!PPSYNC.dir) return; PPSYNC.busy=true; let wrote=0, removed=0;
+  try{ const done=ls('ppSync')||{}; const want=ppAllEntries(); const keep={};
+    const dirAt=async segs=>{ let d=PPSYNC.dir; for(const x of segs) d=await d.getDirectoryHandle(x,{create:true}); return d; };
+    for(const e of want){ const key=e.path.join('/'); keep[key]=e.f.id; if(done[key]===e.f.id) continue;
+      try{ const b=await fileBlob(e.f); if(!b) continue; const d=await dirAt(e.path.slice(0,-1)); const fh=await d.getFileHandle(e.path[e.path.length-1],{create:true}); const w=await fh.createWritable(); await w.write(b); await w.close(); done[key]=e.f.id; wrote++; }
+      catch(err){ console.warn('pp sync',key,err); if(err&&err.name==='NotAllowedError'){ PPSYNC.state='paused'; break; } } }
+    // a squadron's older version that no longer belongs (e.g. "(2)" after they resubmit one file) is removed, only if this sync saved it
+    for(const key of Object.keys(done)) if(!(key in keep)&&PPSYNC.state==='on'){ try{ const segs=key.split('/'); const d=await dirAt(segs.slice(0,-1)); await d.removeEntry(segs[segs.length-1]); removed++; }catch(err){} delete done[key]; }
+    ls('ppSync',done); PPSYNC.n=Object.keys(done).length; PPSYNC.last=new Date().toISOString();
+    if(wrote||removed||loud) toast(`PP folder up to date${wrote?`: ${plural(wrote,'file')} saved`:''}${removed?`, ${plural(removed,'old copy','old copies')} removed`:''}`); }
+  finally{ PPSYNC.busy=false; } render(); }
+setInterval(()=>{ if(PPSYNC.state==='on') ppSyncRun(); },60000);
+function ppSyncPanel(){ if(!(isPP()||canPublishPP())) return null; if(!PPSYNC.dir&&PPSYNC.state==='off') ppSyncInit();
+  if(!ppSyncOK()) return h('div',{class:'banner info small'},'To have these files saved to a folder on your computer automatically, open the Hub in Chrome or Edge on a computer.');
+  return h('div',{class:'panel',style:'padding:12px 14px'},h('div',{class:'row'},h('div',{class:'grow'},h('b',null,'💾 Save to my computer'),
+      h('div',{class:'small muted'},PPSYNC.state==='on'?`Saving to “${PPSYNC.dir.name}”. New and resubmitted files are saved within a minute while the Hub is open; a resubmission replaces the old copy.${PPSYNC.last?' Last checked '+new Date(PPSYNC.last).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})+'.':''}`
+        :PPSYNC.state==='paused'?`Saving to “${PPSYNC.dir.name}” is paused. Your browser needs you to allow it again.`:'Pick a folder once and every file here is copied into it, sorted by division and tasker, and kept up to date while the Hub is open.')),
+    PPSYNC.state==='on'?h('button',{class:'btn sm',onclick:()=>ppSyncRun(true)},PPSYNC.busy?'Saving…':'Check now'):null,
+    PPSYNC.state==='paused'?h('button',{class:'btn sm pri',onclick:ppSyncResume},'Resume saving'):null,
+    PPSYNC.state==='off'?h('button',{class:'btn sm pri',onclick:ppSyncPick},'Choose a folder'):h('button',{class:'btn sm',onclick:ppSyncStop},'Stop'))); }
 function ppFiles(){ const all=ppItems(); const ed=canPublishPP(); const [c,tabs]=seg('ppTab',PP_TABS,'A3'); const l2=all.filter(x=>x.div===c), name=PP_TABS.find(x=>x[0]===c)[1];
-  return h('div',{class:'stack'},tabs,
+  return h('div',{class:'stack'},ppSyncPanel(),tabs,
     h('div',{class:'panel',style:`border-left:5px solid ${c==='CMD'?'#0E6E78':divColor(c)}`},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`📁 ${name}: published by Group`),h('span',{class:'small muted'},plural(l2.length,'file')),ed?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.ppf={title:'',note:'',link:'',file:null,folder:c}; openDialog(ppForm); }},'+ Publish here'):null),
       l2.length?h('ul',{class:'list',style:'margin-top:6px'},l2.map(f=>h('li',null,h('span',{class:'docicon'},f.file?'📄':'🔗'),h('div',{class:'grow'},h('b',null,f.title),f.note?h('div',{class:'small muted'},f.note):null,h('div',{class:'small muted'},`${f.who||'—'}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),
         fileChip(f.file),linkChip(f.link),ed?confirmBtn('Unpublish',()=>delRec('items',f.id)):null))):h('p',{class:'small muted',style:'margin:6px 0 0'},'Nothing published by hand yet.')),
