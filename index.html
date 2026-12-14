@@ -485,13 +485,13 @@ async function uploadFile(file,meta){ if(previewBlock()) return null; if(file.si
   try{ for(let i=0;i<n;i++) await withRetry(()=>FB.fs.doc(`fileparts/${id}_${i}`).set({...base,d:b64.slice(i*PART,(i+1)*PART),at:firebase.firestore.FieldValue.serverTimestamp()}));
     await withRetry(()=>FB.fs.doc('files/'+id).set({...base,j:JSON.stringify(info),at:firebase.firestore.FieldValue.serverTimestamp()})); return {id,...info}; }
   catch(e){ dbErr(e); return null; } }
-async function downloadFile(f){ if(!f||!f.id) return;
+async function downloadFile(f,asName){ if(!f||!f.id) return;
   try{ let b64='',info=f;
     if(S.demo){ const x=DEMO.files[f.id]; if(!x) return toast('Sample record: there’s no real file behind it.'); b64=x.b64; info=x.info; }
     else { const m=await FB.fs.doc('files/'+f.id).get(); if(!m.exists) return toast('That file was removed.'); info=JSON.parse(m.data().j);
       for(let i=0;i<info.n;i++){ const p=await withRetry(()=>FB.fs.doc(`fileparts/${f.id}_${i}`).get()); if(!p.exists) throw new Error('missing part'); b64+=p.data().d; } }
     const bin=atob(b64); const u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i);
-    saveBlob(new Blob([u8],{type:info.type}),info.name); }
+    saveBlob(new Blob([u8],{type:info.type}),asName||info.name); }
   catch(e){ console.warn(e); toast('Couldn’t open that file. You may not have access to it.'); } }
 async function deleteFile(f){ if(!f||!f.id) return; if(S.demo){ delete DEMO.files[f.id]; return; }
   try{ const n=f.n||1; for(let i=0;i<n;i++) await FB.fs.doc(`fileparts/${f.id}_${i}`).delete(); await FB.fs.doc('files/'+f.id).delete(); }catch(e){ console.warn(e); } }
@@ -2333,41 +2333,41 @@ function ppForm(){ const st=S.edit.ppf||(S.edit.ppf={title:'',note:'',link:'',fi
       fld(st,'title','Name',{ph:'Uses the file name if blank'}),fld(st,'link','Or a link (Teams/SharePoint)',{type:'url',ph:'https://'}),fld(st,'note','Note (optional)',{type:'textarea',rows:2,wide:true})),
     h('div',{class:'small muted'},'Permanent Party can open everything published here. Keep FOUO and personal information out unless they should have it.'),
     h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.ppf=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:save},'Publish'))); }
-function ppFiles(){ const all=ppItems(); const ed=canPublishPP();
-  return h('div',{class:'stack'},PP_FOLDERS.map(([c,l])=>{ const l2=all.filter(x=>x.div===c);
-    return h('div',{class:'panel',style:`border-left:5px solid ${c==='CMD'?'#0E6E78':divColor(c)}`},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'📁 '+l),h('span',{class:'small muted'},plural(l2.length,'file')),ed?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.ppf={title:'',note:'',link:'',file:null,folder:c}; openDialog(ppForm); }},'+ Publish here'):null),
+/* Permanent Party files: one tab per A-Staff division (plus Command Staff). Each tab has the files Group staff publish by hand,
+   then a folder per tasker Group sent all squadrons in that division, holding every squadron's submitted files in one list,
+   each named "CS15 – <tasker>". Files appear the moment a squadron submits; nobody has to accept or publish them.
+   A3's training taskers sit under the Semester Training Plan and each Silver Training Weekend. */
+const PP_TABS=[['A1','A1'],['A2','A2'],['A3','A3'],['A46','A4/6'],['CMD','Command Staff']];
+const ppShort=t=>String(t.title||'').replace(/^STW #\d+[^:]*:\s*/,'').replace(/^./,c=>c.toUpperCase());
+function ppSubs(t){ const out=[]; for(const u of SQS()){ const a=ackOf({id:t.id},u); if(!a||!a.status||a.status==='Working') continue;
+    const fl=filesOf(a), base=`${u} – ${ppShort(t)}`; fl.forEach((f,i)=>out.push({u,a,f,name:base+(fl.length>1?` (${i+1})`:'')}));
+    if(a.link) out.push({u,a,link:a.link,name:base+(fl.length?' (link)':'')});
+    if(!fl.length&&!a.link) out.push({u,a,none:true,name:base}); }
+  return out; }
+function ppFileRow(x){ const ext=x.f?(String(x.f.name).match(/\.[A-Za-z0-9]{1,5}$/)||[''])[0]:'';
+  return h('li',null,h('span',{class:'docicon'},x.f?'📄':x.link?'🔗':'✔'),h('div',{class:'grow'},h('b',null,x.name+(x.f?ext:'')),
+      h('div',{class:'small muted'},`${ST_LABEL[x.a.status]||x.a.status}${x.a.when?' · '+fmtShort(localDay(x.a.when)):''}${x.a.who?' · '+x.a.who:''}${x.none?' · confirmed, no document':''}`)),
+    x.f?h('button',{class:'btn sm',type:'button',onclick:()=>downloadFile(x.f,x.name+ext)},'⬇ Download'):x.link?linkChip(x.link):null); }
+function ppTaskFolder(t,label){ const l=ppSubs(t), got=new Set(l.map(x=>x.u)).size, nf=l.filter(x=>!x.none).length;
+  return h('details',{class:'box sub'},h('summary',null,'📁 ',label||t.title,h('span',{class:'small muted',style:'font-weight:400'},`  ${t.due?'due '+fmtShort(t.due)+' · ':''}${plural(nf,'file')} · ${got}/${SQS().length} squadrons`)),
+    l.length?h('ul',{class:'list'},l.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})).map(ppFileRow)):h('p',{class:'small muted',style:'margin:6px 0 0'},'No squadron has submitted yet.')); }
+function ppAutoFolders(c){ if(c==='CMD') return null;
+  const train=c==='A3'?(()=>{ const stp=S.items.get('auto_stp');
+      const wk=STW_LIST().map(w=>{ const ts=['req','coord','exec','2977','aar'].map(k=>S.items.get(`auto_stw${w.n}_${k}`)).filter(Boolean); if(!ts.length) return null;
+        const nf=ts.reduce((n,t)=>n+ppSubs(t).filter(x=>!x.none).length,0);
+        return h('details',{class:'box sub'},h('summary',null,'📁 ',`Silver Training Weekend #${w.n}`,h('span',{class:'small muted',style:'font-weight:400'},`  ${w.label||(fmtShort(w.start)+(w.end&&w.end!==w.start?' – '+fmtShort(w.end):''))} · ${plural(nf,'file')}`)),
+          h('div',{class:'stack',style:'gap:6px'},ts.map(t=>ppTaskFolder(t,ppShort(t))))); });
+      return [stp?ppTaskFolder(stp,'Semester Training Plan'):null,...wk]; })():[];
+  const other=taskers().filter(t=>t.sq==='ALL'&&t.div===c&&!t.internal&&!(c==='A3'&&/^auto_st/.test(t.id||''))).sort((a,b)=>(b.due||'').localeCompare(a.due||''));
+  const items=[...train,...other.map(t=>ppTaskFolder(t))].filter(Boolean);
+  return h('div',{class:'panel'},h('h3',{style:'margin:0'},'Squadron submissions'),h('div',{class:'small muted',style:'margin-bottom:8px'},'Filed automatically the moment a squadron submits a tasker. Nothing to accept or publish.'),
+    items.length?h('div',{class:'stack',style:'gap:6px'},items):h('p',{class:'small muted'},'No taskers have gone to every squadron in this division yet.')); }
+function ppFiles(){ const all=ppItems(); const ed=canPublishPP(); const [c,tabs]=seg('ppTab',PP_TABS,'A3'); const l2=all.filter(x=>x.div===c), name=PP_TABS.find(x=>x[0]===c)[1];
+  return h('div',{class:'stack'},tabs,
+    h('div',{class:'panel',style:`border-left:5px solid ${c==='CMD'?'#0E6E78':divColor(c)}`},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},`📁 ${name}: published by Group`),h('span',{class:'small muted'},plural(l2.length,'file')),ed?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.ppf={title:'',note:'',link:'',file:null,folder:c}; openDialog(ppForm); }},'+ Publish here'):null),
       l2.length?h('ul',{class:'list',style:'margin-top:6px'},l2.map(f=>h('li',null,h('span',{class:'docicon'},f.file?'📄':'🔗'),h('div',{class:'grow'},h('b',null,f.title),f.note?h('div',{class:'small muted'},f.note):null,h('div',{class:'small muted'},`${f.who||'—'}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),
-        fileChip(f.file),linkChip(f.link),ed?confirmBtn('Unpublish',()=>delRec('items',f.id)):null))):h('p',{class:'small muted',style:'margin:6px 0 0'},'Nothing published yet.'),
-      c==='A3'?ppTrainingFolders():null,c!=='CMD'?ppTaskerFolders(c):null); })); }
-/* PP › A3 › training folders, filled automatically from what squadrons submit to the training taskers (no publishing step):
-   Semester Training Plans → one folder per squadron; each Silver Training Weekend → one folder per squadron holding that
-   weekend's Request CONOP, coordination confirmation, Executive CONOP, DD 2977s and AAR. Updates the moment a squadron submits. */
-/* PP › each A-Staff folder › every tasker Group sent all squadrons in that division (training taskers are filed above):
-   one folder per tasker, one per squadron inside it, filled automatically as soon as a squadron submits. No accepting needed. */
-function ppTaskerFolders(c){ const ts=taskers().filter(t=>t.sq==='ALL'&&t.div===c&&!t.internal&&!(c==='A3'&&/^auto_st/.test(t.id||''))).sort((a,b)=>(b.due||'').localeCompare(a.due||''));
-  if(!ts.length) return null; const subOf=(t,u)=>{ const a=ackOf({id:t.id},u); return a&&a.status&&a.status!=='Working'?a:null; };
-  return h('div',{style:'margin-top:10px'},h('div',{class:'small',style:'font-weight:600;margin-bottom:4px'},'Squadron submissions, by tasker'),
-    h('div',{class:'small muted',style:'margin-bottom:6px'},'Filled in automatically as squadrons submit. Nothing to publish.'),
-    h('div',{class:'stack',style:'gap:6px'},ts.map(t=>{ const got=SQS().filter(u=>subOf(t,u));
-      return h('details',{class:'box sub'},h('summary',null,'📁 ',t.title,h('span',{class:'small muted',style:'font-weight:400'},`  ${t.due?'due '+fmtShort(t.due)+' · ':''}${got.length}/${SQS().length} squadrons submitted`)),
-        got.length?h('ul',{class:'list'},got.map(u=>{ const a=subOf(t,u), fl=filesOf(a); return h('li',null,h('div',{class:'grow'},h('b',null,unitLabel(u)),h('div',{class:'small muted'},`${ST_LABEL[a.status]||a.status}${a.when?' · '+fmtShort(localDay(a.when)):''}${a.who?' · '+a.who:''}${!fl.length&&!a.link?' · no document':''}`),a.note?h('div',{class:'small'},a.note):null),stChip(a.status),...fl.map(fileChip),linkChip(a.link)); }))
-          :h('p',{class:'small muted',style:'margin:6px 0 0'},'No squadron has submitted yet.')); }))); }
-function ppTrainingFolders(){ const subOf=(tid,u)=>{ const a=ackOf({id:tid},u); return a&&a.status&&a.status!=='Working'?a:null; };
-  const row=(t,u)=>{ const a=subOf(t.id,u); const fl=a?filesOf(a):[];
-    return h('li',null,h('div',{class:'grow'},h('b',null,t.title.replace(/^STW #\d+[^:]*:\s*/,'')),h('div',{class:'small muted'},a?`${ST_LABEL[a.status]||a.status}${a.when?' · '+fmtShort(localDay(a.when)):''}${a.who?' · '+a.who:''}${a.status==='Accepted'&&!fl.length&&!a.link?' · confirmed, no document':''}`:'Not submitted yet')),
-      a?stChip(a.status):null,...fl.map(fileChip),a?linkChip(a.link):null); };
-  const sqFolder=(u,ts)=>{ const n=ts.reduce((k,t)=>{ const a=subOf(t.id,u); return k+(a?filesOf(a).length+(a.link?1:0):0); },0), done=ts.filter(t=>subOf(t.id,u)).length;
-    return h('details',{class:'box sub'},h('summary',null,'📁 ',unitLabel(u),h('span',{class:'small muted',style:'font-weight:400'},`  ${done}/${ts.length} submitted · ${plural(n,'file')}`)),h('ul',{class:'list'},ts.map(t=>row(t,u)))); };
-  const stp=S.items.get('auto_stp'), weeks=STW_LIST();
-  const wk=w=>{ const ts=['req','coord','exec','2977','aar'].map(k=>S.items.get(`auto_stw${w.n}_${k}`)).filter(Boolean); if(!ts.length) return null;
-    const done=SQS().filter(u=>ts.every(t=>subOf(t.id,u))).length;
-    return h('details',{class:'box sub'},h('summary',null,'📁 ',`Silver Training Weekend #${w.n}`,h('span',{class:'small muted',style:'font-weight:400'},`  ${w.label||(fmtShort(w.start)+(w.end&&w.end!==w.start?' – '+fmtShort(w.end):''))} · ${done}/${SQS().length} squadrons complete`)),
-      h('div',{class:'stack',style:'gap:6px'},SQS().map(u=>sqFolder(u,ts)))); };
-  return h('div',{style:'margin-top:10px'},h('div',{class:'small',style:'font-weight:600;margin-bottom:4px'},'Training plans and CONOPs, by weekend and squadron'),
-    h('div',{class:'small muted',style:'margin-bottom:6px'},'Filled in automatically as squadrons submit their training taskers.'),
-    h('div',{class:'stack',style:'gap:6px'},
-      stp?h('details',{class:'box sub'},h('summary',null,'📁 Semester Training Plans',h('span',{class:'small muted',style:'font-weight:400'},`  ${SQS().filter(u=>subOf(stp.id,u)).length}/${SQS().length} squadrons submitted`)),h('div',{class:'stack',style:'gap:6px'},SQS().map(u=>sqFolder(u,[stp])))):null,
-      ...weeks.map(wk))); }
+        fileChip(f.file),linkChip(f.link),ed?confirmBtn('Unpublish',()=>delRec('items',f.id)):null))):h('p',{class:'small muted',style:'margin:6px 0 0'},'Nothing published by hand yet.')),
+    ppAutoFolders(c)); }
 function ppHomePanels(){ const l=ppItems().slice(0,8); const t=today(); const evs=[...S.cal.values()].filter(e=>(e.end||e.start)>=t&&daysTo(e.start)<=21).sort((a,b)=>a.start.localeCompare(b.start));
   return h('div',{class:'grid2'},
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Recently published for you'),h('button',{class:'btn sm',onclick:()=>go('files')},'All files')),
