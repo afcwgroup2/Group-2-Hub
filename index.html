@@ -1160,8 +1160,8 @@ async function buildMemo(d){
   const inline=(label,val)=>{ text(label,LM); const w0=sw(label); const n=Math.max(1,wrapText(val||' ',F.t,sz,W-w0).length); box(val,LM+w0,RM-LM-w0+6,n); y+=(n-1)*LH; };
   const dateBox=(name,val)=>{ const f=box(val,RM-160,166,1,name); f.setAlignment(PDFLib.TextAlignment.Right); f.updateAppearances(F.t); };
   // squadron memos get their own unit line (seal left, Group 2 patch right); Group memos use letterhead.jpg
-  if(d.unitLine){ try{ const seal=await doc.embedJpg(await fetchBytes('seal.jpg')); const patch=await doc.embedPng(await fetchBytes('logo.png'));
-      page.drawImage(seal,{x:30,y:PH-112,width:85,height:80}); page.drawImage(patch,{x:PW-30-80,y:PH-112,width:80,height:80});
+  if(d.unitLine){ try{ const seal=await doc.embedJpg(await fetchBytes('seal.jpg')); const patch=await doc.embedPng(await fetchBytes('patch_digital.png')); // the digital Group 2 patch on documents (the site keeps logo.png)
+      page.drawImage(seal,{x:30,y:PH-112,width:85,height:80}); { const pw=80, ph=pw*patch.height/patch.width; page.drawImage(patch,{x:PW-30-pw,y:PH-112+(80-ph)/2,width:pw,height:ph}); }
       const navy=PDFLib.rgb(0,0,0.49); const cx=t=>(f,z)=>PW/2-f.widthOfTextAtSize(t,z)/2;
       [['DEPARTMENT OF THE AIR FORCE',F.hb,13.5],[d.unitLine.toUpperCase(),F.hb,11],['USAF ACADEMY COLORADO',F.hb,11]].reduce((yy,[t,f,z])=>{ page.drawText(clean(t),{x:cx(clean(t))(f,z),y:PH-yy,size:z,font:f,color:navy}); return yy+(z>12?16:13); },52);
     }catch(e){ console.warn(e); if(lh) page.drawImage(lh,{x:30,y:PH-112,width:552,height:80}); } }
@@ -1224,7 +1224,7 @@ async function buildSheet(title,sections,o={}){
 
 /* ================= PAPERWORK BUILDER ================= */
 const B=ls('builder')||{};
-function bsave(){ clearTimeout(bsave.t); bsave.t=setTimeout(()=>ls('builder',B),300); }
+function bsave(){ clearTimeout(bsave.t); bsave.t=setTimeout(()=>ls('builder',B),300); if(typeof draftAutosave==='function') draftAutosave(); }
 const bf=(obj,key,label,o={})=>fld(obj,key,label,{...o,save:bsave});
 function mySig(){ const nm=myName(); const post=ME().posts[0]; return {sig1:nm?`${nm.toUpperCase()}, C1C, USAF`:'FIRST M. LAST, C1C, USAF',sig2:post?postLabel(post).replace(/^Group /,'')+(post.startsWith(GROUP)?', Cadet Group 2':''):''}; }
 const DOCTYPES=[['memo','Group MFR / Memo','Tongue and Quill on Cadet Group 2 letterhead, with the Group CC indorsement'],['f1206','Award package','AF 1206-format bullets with a line counter'],['stp','Semester Training Plan','MFR to CG2/A3, due 13 Jan 27 (A3 page)'],['swe','Silver Weekend CONOP','Executive CONOP + 34 TRSS Request CONOP (A3 page)'],['aar','After Action Report','MFR AAR for a training event (A3 page)'],['f724','Feedback: AFCW 724','Initial and mid-term feedback (fills the real form)'],['f715','Feedback: AFCW 715A / 715B','Final feedback and the optional external brief (blank Adobe forms)'],['f10','Form 10','Report of Conduct (fills the AFCW IMT 10)'],['f174','AF 174','Record of Individual Counseling'],['funds','Funds request','CUL, O&M or SMW request with line items (A4/6 page)']];
@@ -1909,7 +1909,7 @@ function builderSTP(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
   const d=B.stp||(B.stp={unit:u,date:today(),intent:'',how:{},when:{},roles:Object.fromEntries(A3G.classes),events:[],resources:'',sme:'',poc:'',sig1:mySig().sig1,sig2:mySig().sig2});
   const pull=()=>{ d.events=schedOf(d.unit).map(x=>({date:x.date,title:x.title+(x.silver?' (Silver Weekend)':''),obj:(x.obj||[]).map(id=>(P.objectives.find(o=>o.id===id)||{}).code).filter(Boolean).join(', '),loc:x.loc||''})); bsave(); render(); toast(`Pulled ${plural(d.events.length,'event')} from your schedule`); };
   const missing=objs.filter(o=>!String(d.how[o.id]||'').trim()).length;
-  return h('div',{class:'stack'},gplanPanel('stp',d),
+  return h('div',{class:'stack'},draftBar('stp'),gplanPanel('stp',d),
     h('div',{class:'banner small'},h('b',null,'Due to CG2/A3 NLT 13 Jan 27. '),'Builds the plan as a Tongue and Quill MFR on your squadron letterhead. For every training priority say how and when the squadron gets cadets to the Pre-CULEX expectation, using the four-class approach. Download it, sign it in Adobe, then upload it to the Semester Training Plan tasker.'),
     h('div',{class:'panel'},h('h3',null,'Squadron'),h('div',{class:'fgrid'},bf(d,'unit','Squadron',{type:'select',options:SQS(),live:true}),bf(d,'date','Memo date',{type:'date'}),bf(d,'intent','Commander’s intent and overall approach',{type:'textarea',rows:3,wide:true,hint:'How the squadron will build from individual skills to collective proficiency before CULEX.'}))),
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Plan by training priority'),missing?h('span',{class:'chip sun'},`${missing} left`):h('span',{class:'chip ok'},'All covered')),
@@ -1949,7 +1949,7 @@ function builderSWE(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
   const ccs=[divInfo('A46').email||'[Group A4/6 school email]',divInfo('A3').email||'[Group A3 school email]'].map(x=>String(x).trim()); const gA46=ccs.join('; ');
   const email=`To: ${A3G.trssBox}\nCc: ${gA46||'[Group A4/6]'}\nSubject: ${d.unit} 34 TRSS Request CONOP: ${d.event||'[event]'} (${d.date?fmtShort(d.date):'[date]'})\n\n34 TRSS,\n\n${d.unit} requests support for ${d.event||'[event]'} on ${d.date?fmtDate(d.date):'[date]'}${d.time?', '+d.time:''} at ${d.area||'[training area]'} for ${d.cadets||'[#]'} cadets. The 34 TRSS Request CONOP is attached.\n\nEquipment / training aids: ${d.equip||'[items / quantities]'}\nInstructors / support: ${d.instructors||'none requested'}\nTraining area requirements: ${d.areaReq||'[space / access / controls]'}\n\nCadet POC: ${d.cpoc||'[name]'} ${d.cpocC||''}\nPermanent Party: ${d.pp||'[name]'} ${d.ppC||''}\n\nv/r\n${myName()}`;
   const ta=(k,l,rows,hint,ph)=>bf(d,k,l,{type:'textarea',rows:rows||2,hint,ph});
-  return h('div',{class:'stack'},gplanPanel('swe',d),
+  return h('div',{class:'stack'},draftBar('swe'),gplanPanel('swe',d),
     h('div',{class:'banner small'},'One form, two products: the one-page ',h('b',null,'Executive CONOP'),' (Attachment 3 format) for CG2/A3 one week prior, and the ',h('b',null,'34 TRSS Request CONOP'),' (Attachment 1) your A4/6 emails 30 days prior. Fill it in once, download both, sign if needed, upload to the Silver Weekend tasker.'),
     d.date?h('div',{class:'panel'},h('h3',null,'Deadlines for this event'),h('div',{class:'dlgrid'},dl.map(([l,x])=>{ const n=daysTo(x); return h('div',{class:'dl '+(n<0?'late':n<=5?'soon':'')},h('b',null,fmtShort(x)),h('span',null,l),h('small',null,n<0?`${-n} days ago`:n===0?'today':`in ${n} days`)); }))):null,
     h('div',{class:'panel'},h('h3',null,'Event'),h('div',{class:'fgrid'},bf(d,'unit','Squadron / unit',{type:'select',options:SQS(),live:true}),bf(d,'event','Training event',{ph:'Squadron FTX: react to contact and MASCAL'}),h('label',{class:'f'},'Silver Training Weekend',h('select',{onchange:e=>{ const w=STW_LIST().find(x=>String(x.n)===e.target.value); if(w) d.date=w.start; bsave(); render(); }},[h('option',{value:''},'Other date'),...STW_LIST().map(w=>h('option',{value:w.n,selected:W&&W.n===w.n},`#${w.n}: ${stwRange(w)}`))])),bf(d,'date','Date',{type:'date',live:true}),bf(d,'time','Time (HHMM-HHMM)',{ph:'0700-1700'}),bf(d,'cadets','# of cadets',{type:'number'}))),
@@ -2059,6 +2059,30 @@ function prescribeForm(kind,d){ const st=S.edit.presc||(S.edit.presc={to:Object.
     tids.length?h('label',{class:'ck'},h('input',{type:'checkbox',checked:st.done,onchange:e=>st.done=e.target.checked}),`Also mark ${tids.map(id=>`“${(S.items.get(id)||{}).title}”`).join(' and ')} complete for these squadrons`):h('div',{class:'small muted'},kind==='swe'?'Pick an event date inside a Silver Weekend to also close that weekend’s CONOP taskers.':''),
     h('div',{class:'row'},h('span',{class:'spacer'}),h('button',{class:'btn',onclick:()=>{ S.edit.presc=null; closeDialog(); }},'Cancel'),h('button',{class:'btn pri',onclick:go},`Prescribe to ${plural(to.length,'squadron')}`))); }
 // the panel at the top of the STP and Silver Weekend builders
+/* ---- Saved drafts (A3 builders) ----
+   Plans, CONOPs and AARs can be saved to the squadron's A3 lane in the database, picked up later from any computer by
+   either A3 seat, updated, and downloaded or submitted again. Once a draft is saved, later edits save themselves. */
+const DRAFT_KIND={stp:'Semester Training Plan',swe:'Silver Weekend CONOP',aar:'After-action report'};
+const draftName=(kind,d)=>kind==='stp'?`Semester Training Plan`:kind==='swe'?[d.event||'Untitled CONOP',d.date?fmtShort(d.date):''].filter(Boolean).join(' · '):[d.title||'Untitled AAR',d.when?fmtShort(d.when):''].filter(Boolean).join(' · ');
+const draftsFor=(kind,u)=>[...S.items.values()].filter(x=>x.t==='draft'&&x.k===kind&&x.sq===u).sort((a,b)=>String(b.updated||'').localeCompare(String(a.updated||'')));
+async function saveDraft(kind,quiet){ const d=B[kind]; if(!d) return; const u=d.unit||myUnit(); if(!u||!canWrite(u,'A3')){ if(!quiet) toast('Only your squadron’s A3 can save drafts here.'); return; }
+  const data=JSON.parse(JSON.stringify(d)); delete data._draftId; const map=kind==='swe'&&S.sweMap&&S.sweMap.length<600000?S.sweMap:'';
+  const old=d._draftId&&S.items.get(d._draftId); const rec={...(old||{}),id:d._draftId||undefined,t:'draft',sq:u,div:'A3',up:false,k:kind,title:draftName(kind,d),data,map,updated:new Date().toISOString(),updatedBy:myName()};
+  try{ const id=await putRec('items',rec); if(!d._draftId){ d._draftId=rec.id||id; bsave(); } saveDraft.last[kind]=JSON.stringify(data)+map.length; if(!quiet) toast('Draft saved to your squadron'); render(); }catch(e){ if(e&&e.code!=='preview') toast('Couldn’t save the draft. Check your connection.'); } }
+saveDraft.last={};
+// autosave: once a builder is tied to a saved draft, changes save themselves a few seconds after you stop typing
+function draftAutosave(){ clearTimeout(draftAutosave.t); draftAutosave.t=setTimeout(()=>{ for(const k of Object.keys(DRAFT_KIND)){ const d=B[k]; if(!d||!d._draftId||!S.items.get(d._draftId)) continue;
+  const data=JSON.parse(JSON.stringify(d)); delete data._draftId; const sig=JSON.stringify(data)+((k==='swe'&&S.sweMap)||'').length; if(sig!==saveDraft.last[k]) saveDraft(k,true); } },4000); }
+function draftBar(kind){ const d=B[kind]; if(!d) return null; const u=d.unit||myUnit(); if(!u||!canWrite(u,'A3')) return null; const list=draftsFor(kind,u); const cur=d._draftId&&S.items.get(d._draftId);
+  const open=x=>{ B[kind]={...JSON.parse(JSON.stringify(x.data||{})),_draftId:x.id}; if(kind==='swe') S.sweMap=x.map||null; saveDraft.last[kind]=JSON.stringify(x.data||{})+String(x.map||'').length; bsave(); render(); toast('Draft opened'); };
+  const fresh=()=>{ B[kind]=null; if(kind==='swe') S.sweMap=null; bsave(); render(); };
+  return h('div',{class:'panel',style:'padding:12px 14px'},h('div',{class:'row'},h('b',{style:'flex:1'},`Saved ${DRAFT_KIND[kind]} drafts · ${unitLabel(u)}`),
+      cur?h('span',{class:'small muted'},`Editing “${cur.title}” · saves automatically`):null,
+      h('button',{class:'btn sm ok',onclick:()=>saveDraft(kind)},cur?'Save now':'Save draft'),cur?h('button',{class:'btn sm',onclick:()=>{ d._draftId=null; saveDraft(kind); }},'Save as new'):null,
+      h('button',{class:'btn sm',onclick:fresh},'Start new')),
+    list.length?h('ul',{class:'list',style:'margin-top:6px'},list.map(x=>h('li',null,h('div',{class:'grow'},h('b',null,x.title),x.id===d._draftId?h('span',{class:'chip sky',style:'margin-left:6px'},'Open'):null,h('div',{class:'small muted'},`Saved ${x.updated?fmtShort(localDay(x.updated)):''}${x.updatedBy?' by '+x.updatedBy:''}`)),
+      x.id===d._draftId?null:h('button',{class:'btn sm',onclick:()=>open(x)},'Open'),confirmBtn('Delete',async()=>{ await delRec('items',x.id); if(d._draftId===x.id) d._draftId=null; toast('Draft deleted'); })))):
+      h('div',{class:'small muted',style:'margin-top:4px'},'Nothing saved yet. Save a draft to finish it later or from another computer. Both A3 seats can open it.')); }
 function gplanPanel(kind,d){ const all=gplans(kind); const grp=isGroupStaff(); const u=myUnit(); const mine=grp?all:all.filter(p=>(p.units||[]).includes(u));
   const dl=async(p,unit)=>{ const x=planFor(p,unit); try{ const doc=kind==='stp'?await buildMemo(stpMemo(x)):await buildExecConop(x); const blob=new Blob([await doc.save()],{type:'application/pdf'}); const fn=`${unit} ${kind==='stp'?'Spring 2027 Semester Training Plan':'Executive CONOP - '+(x.event||'Silver Weekend')}.pdf`; saveBlob(blob,fn); S.lastPdf={blob,fn,kind:kind==='stp'?'Semester Training Plan':'Executive CONOP',title:`${unit} ${GPLAN_KIND[kind]}`}; toast('PDF downloaded'); render(); }catch(e){ console.error(e); toast('Couldn’t build it: '+e.message); } };
   const load=p=>{ B[kind]=planFor(p,grp?p.data.unit:u); bsave(); toast('Loaded into the builder below'); render(); };
@@ -2274,7 +2298,7 @@ function builderAAR(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
   const done=a3Units().includes(d.unit)?schedOf(d.unit):[];
   const fill=x=>{ Object.assign(d,{schedId:x.id,title:x.title,when:x.date,where:x.loc||'',oic:x.opr||''}); (x.obj||[]).forEach(id=>{ if(!d.res[id]) d.res[id]='Met'; }); bsave(); render(); };
   const lines=t=>String(t||'').split('\n').map(x=>x.trim()).filter(Boolean);
-  return h('div',{class:'stack'},
+  return h('div',{class:'stack'},draftBar('aar'),
     h('div',{class:'banner small'},'Run the debrief (guidance 3.9) and capture it here while it’s fresh: what happened, which priorities were met against the Pre-CULEX expectations, sustains and improves, safety and equipment. Download the MFR, sign it in Adobe if required, then upload it to the AAR tasker.'),
     done.length?h('div',{class:'row'},h('span',{class:'small'},'Start from your schedule:'),h('select',{style:'width:auto',onchange:e=>{ const x=done.find(y=>y.id===e.target.value); if(x) fill(x); }},[h('option',{value:''},'Pick the training…'),...done.map(x=>h('option',{value:x.id,selected:d.schedId===x.id},`${fmtShort(x.date)} · ${x.title}${x.done?' ✓':''}`))])):null,
     h('div',{class:'panel'},h('h3',null,'Event'),h('div',{class:'fgrid'},bf(d,'unit','Squadron',{type:'select',options:SQS(),live:true}),bf(d,'date','Memo date',{type:'date'}),bf(d,'to','Memorandum for'),bf(d,'title','Training event',{wide:true}),bf(d,'when','Date of training',{type:'date'}),bf(d,'where','Location'),bf(d,'count','# of cadets trained',{type:'number'}),bf(d,'oic','Cadet OIC'),bf(d,'summary','Summary of what happened',{type:'textarea',rows:3,wide:true}))),
@@ -2313,7 +2337,37 @@ function ppFiles(){ const all=ppItems(); const ed=canPublishPP();
   return h('div',{class:'stack'},PP_FOLDERS.map(([c,l])=>{ const l2=all.filter(x=>x.div===c);
     return h('div',{class:'panel',style:`border-left:5px solid ${c==='CMD'?'#0E6E78':divColor(c)}`},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'📁 '+l),h('span',{class:'small muted'},plural(l2.length,'file')),ed?h('button',{class:'btn sm pri',onclick:()=>{ S.edit.ppf={title:'',note:'',link:'',file:null,folder:c}; openDialog(ppForm); }},'+ Publish here'):null),
       l2.length?h('ul',{class:'list',style:'margin-top:6px'},l2.map(f=>h('li',null,h('span',{class:'docicon'},f.file?'📄':'🔗'),h('div',{class:'grow'},h('b',null,f.title),f.note?h('div',{class:'small muted'},f.note):null,h('div',{class:'small muted'},`${f.who||'—'}${f.added?' · '+fmtShort(String(f.added).slice(0,10)):''}`)),
-        fileChip(f.file),linkChip(f.link),ed?confirmBtn('Unpublish',()=>delRec('items',f.id)):null))):h('p',{class:'small muted',style:'margin:6px 0 0'},'Nothing published yet.')); })); }
+        fileChip(f.file),linkChip(f.link),ed?confirmBtn('Unpublish',()=>delRec('items',f.id)):null))):h('p',{class:'small muted',style:'margin:6px 0 0'},'Nothing published yet.'),
+      c==='A3'?ppTrainingFolders():null,c!=='CMD'?ppTaskerFolders(c):null); })); }
+/* PP › A3 › training folders, filled automatically from what squadrons submit to the training taskers (no publishing step):
+   Semester Training Plans → one folder per squadron; each Silver Training Weekend → one folder per squadron holding that
+   weekend's Request CONOP, coordination confirmation, Executive CONOP, DD 2977s and AAR. Updates the moment a squadron submits. */
+/* PP › each A-Staff folder › every tasker Group sent all squadrons in that division (training taskers are filed above):
+   one folder per tasker, one per squadron inside it, filled automatically as soon as a squadron submits. No accepting needed. */
+function ppTaskerFolders(c){ const ts=taskers().filter(t=>t.sq==='ALL'&&t.div===c&&!t.internal&&!(c==='A3'&&/^auto_st/.test(t.id||''))).sort((a,b)=>(b.due||'').localeCompare(a.due||''));
+  if(!ts.length) return null; const subOf=(t,u)=>{ const a=ackOf({id:t.id},u); return a&&a.status&&a.status!=='Working'?a:null; };
+  return h('div',{style:'margin-top:10px'},h('div',{class:'small',style:'font-weight:600;margin-bottom:4px'},'Squadron submissions, by tasker'),
+    h('div',{class:'small muted',style:'margin-bottom:6px'},'Filled in automatically as squadrons submit. Nothing to publish.'),
+    h('div',{class:'stack',style:'gap:6px'},ts.map(t=>{ const got=SQS().filter(u=>subOf(t,u));
+      return h('details',{class:'box sub'},h('summary',null,'📁 ',t.title,h('span',{class:'small muted',style:'font-weight:400'},`  ${t.due?'due '+fmtShort(t.due)+' · ':''}${got.length}/${SQS().length} squadrons submitted`)),
+        got.length?h('ul',{class:'list'},got.map(u=>{ const a=subOf(t,u), fl=filesOf(a); return h('li',null,h('div',{class:'grow'},h('b',null,unitLabel(u)),h('div',{class:'small muted'},`${ST_LABEL[a.status]||a.status}${a.when?' · '+fmtShort(localDay(a.when)):''}${a.who?' · '+a.who:''}${!fl.length&&!a.link?' · no document':''}`),a.note?h('div',{class:'small'},a.note):null),stChip(a.status),...fl.map(fileChip),linkChip(a.link)); }))
+          :h('p',{class:'small muted',style:'margin:6px 0 0'},'No squadron has submitted yet.')); }))); }
+function ppTrainingFolders(){ const subOf=(tid,u)=>{ const a=ackOf({id:tid},u); return a&&a.status&&a.status!=='Working'?a:null; };
+  const row=(t,u)=>{ const a=subOf(t.id,u); const fl=a?filesOf(a):[];
+    return h('li',null,h('div',{class:'grow'},h('b',null,t.title.replace(/^STW #\d+[^:]*:\s*/,'')),h('div',{class:'small muted'},a?`${ST_LABEL[a.status]||a.status}${a.when?' · '+fmtShort(localDay(a.when)):''}${a.who?' · '+a.who:''}${a.status==='Accepted'&&!fl.length&&!a.link?' · confirmed, no document':''}`:'Not submitted yet')),
+      a?stChip(a.status):null,...fl.map(fileChip),a?linkChip(a.link):null); };
+  const sqFolder=(u,ts)=>{ const n=ts.reduce((k,t)=>{ const a=subOf(t.id,u); return k+(a?filesOf(a).length+(a.link?1:0):0); },0), done=ts.filter(t=>subOf(t.id,u)).length;
+    return h('details',{class:'box sub'},h('summary',null,'📁 ',unitLabel(u),h('span',{class:'small muted',style:'font-weight:400'},`  ${done}/${ts.length} submitted · ${plural(n,'file')}`)),h('ul',{class:'list'},ts.map(t=>row(t,u)))); };
+  const stp=S.items.get('auto_stp'), weeks=STW_LIST();
+  const wk=w=>{ const ts=['req','coord','exec','2977','aar'].map(k=>S.items.get(`auto_stw${w.n}_${k}`)).filter(Boolean); if(!ts.length) return null;
+    const done=SQS().filter(u=>ts.every(t=>subOf(t.id,u))).length;
+    return h('details',{class:'box sub'},h('summary',null,'📁 ',`Silver Training Weekend #${w.n}`,h('span',{class:'small muted',style:'font-weight:400'},`  ${w.label||(fmtShort(w.start)+(w.end&&w.end!==w.start?' – '+fmtShort(w.end):''))} · ${done}/${SQS().length} squadrons complete`)),
+      h('div',{class:'stack',style:'gap:6px'},SQS().map(u=>sqFolder(u,ts)))); };
+  return h('div',{style:'margin-top:10px'},h('div',{class:'small',style:'font-weight:600;margin-bottom:4px'},'Training plans and CONOPs, by weekend and squadron'),
+    h('div',{class:'small muted',style:'margin-bottom:6px'},'Filled in automatically as squadrons submit their training taskers.'),
+    h('div',{class:'stack',style:'gap:6px'},
+      stp?h('details',{class:'box sub'},h('summary',null,'📁 Semester Training Plans',h('span',{class:'small muted',style:'font-weight:400'},`  ${SQS().filter(u=>subOf(stp.id,u)).length}/${SQS().length} squadrons submitted`)),h('div',{class:'stack',style:'gap:6px'},SQS().map(u=>sqFolder(u,[stp])))):null,
+      ...weeks.map(wk))); }
 function ppHomePanels(){ const l=ppItems().slice(0,8); const t=today(); const evs=[...S.cal.values()].filter(e=>(e.end||e.start)>=t&&daysTo(e.start)<=21).sort((a,b)=>a.start.localeCompare(b.start));
   return h('div',{class:'grid2'},
     h('div',{class:'panel'},h('div',{class:'row'},h('h3',{style:'margin:0;flex:1'},'Recently published for you'),h('button',{class:'btn sm',onclick:()=>go('files')},'All files')),
