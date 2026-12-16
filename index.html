@@ -621,7 +621,10 @@ const papers=()=>[...S.items.values()].filter(x=>x.t==='paper');
 const targetUnits=t=>t.sq==='ALL'?SQS():[t.sq];
 // A training tasker (a document) that was closed with nothing attached isn't done: it reads as open again so the squadron
 // attaches the document. Plans Group A3 prescribed are the exception (Group closed those itself).
-const ackOf=(t,u)=>{ const a=S.acks.get(t.id+'__'+u); if(!a||!t||!t.auto||t.confirm||t.sq===GROUP) return a;
+// DD 2977 taskers: a low-risk weekend (PP Sq/CC approves) is answered with the risk level and a tick box, no upload;
+// Medium and above need Group-level approval, so the signed 2977s are uploaded and go to review and to PP's files
+const is2977=t=>/_2977$/.test(String((t&&t.id)||''));
+const ackOf=(t,u)=>{ const a=S.acks.get(t.id+'__'+u); if(!a||!t||!t.auto||t.confirm||t.sq===GROUP) return a; if(is2977(t)&&a.risk==='Low'&&a.confirmed) return a;
   if(['Done','Accepted'].includes(a.status)&&!filesOf(a).length&&!String(a.link||'').trim()&&!/^Prescribed by Group/.test(a.note||'')) return {...a,status:'',emptyClose:true}; return a; };
 const ackStatus=(t,u)=>(ackOf(t,u)||{}).status||'';
 // units this viewer answers for on a tasker: units they actually belong to and can act for in that division
@@ -747,6 +750,10 @@ VIEWS.taskers=function(){
     list.length?h('div',{class:'stack',style:'gap:10px'},list.map(taskerCard)):emptyState(f==='open'?'No open taskers you can see.':'Nothing here.'));
 };
 // 34 TRSS taskers: the Cc addresses typed out (Group A4/6 and Group A3 school emails, saved in the database, not the site code)
+// training taskers: a button straight to the builder that makes the document
+function builderLink(t){ const m=String(t&&t.auto||'').match(/^(stp|stw\d+_(req|exec|2977|aar))$/); if(!m||!S.signedIn||isGroupCmd(ME())) return null;
+  const k=m[1]==='stp'?'stp':m[2]==='aar'?'aar':'swe', where={stp:'A3 › Semester plan',swe:m[2]==='2977'?'A3 › Silver Weekend CONOP › “DD Form 2977 risk worksheet” (below Risk and weather)':'A3 › Silver Weekend CONOP',aar:'A3 › AARs'}[k];
+  return h('div',{class:'row small',style:'gap:8px'},h('button',{class:'btn sm',onclick:()=>{ closeDialog(); openBuilder(k); }},m[2]==='2977'?'Open the DD 2977 builder':'Open the builder'),h('span',{class:'muted'},'On My Board: '+where)); }
 function trssCcBox(t){ if(!t||!/^stw\d+_(req|coord)$/.test(String(t.auto||''))) return null;
   const a46=String(divInfo('A46').email||'').trim(), a3=String(divInfo('A3').email||'').trim(); const all=[a46,a3].filter(Boolean).join('; ');
   const line=(l,e)=>h('div',null,h('b',null,l+': '),e?h('a',{href:'mailto:'+e},e):h('span',{class:'muted'},'not set yet'));
@@ -763,6 +770,7 @@ function taskerCard(t){
     jointDivs(t).length&&!/^Joint tasker/.test(t.details||'')?h('div',{class:'banner info small',style:'margin:0'},h('b',null,'Joint tasker: '),'the squadron A3 and A4/6 own it together, and either can submit.'):null,
     t.details?h('div',{class:'preline small'},t.details):null,
     trssCcBox(t),
+    builderLink(t),
     (t.link||t.file)?h('div',{class:'row'},linkChip(t.link),fileChip(t.file)):null,
     groupView&&vis.length>1?h('div',{class:'sqgrid'},vis.map(u=>{ const a=ackOf(t,u)||{}; return h('div',{class:'sq '+(a.status||''),title:a.note||''},u,h('small',null,ST_LABEL[a.status||''])); })):null,
     groupView&&t.sq!==GROUP?answersList(t,vis):null,
@@ -785,18 +793,18 @@ function answersList(t,units){ const l=units.map(u=>[u,ackOf(t,u)]).filter(([u,a
         isTaskOverseer(t)&&['Done','Accepted','Returned'].includes(a.status)?h('div',{class:'row'},h('input',{type:'text',placeholder:'Note back to the squadron (required to return)',value:rv.note,style:'flex:1;min-width:200px',oninput:e=>rv.note=e.target.value}),
           h('button',{class:'btn sm danger',onclick:()=>{ if(!rv.note.trim()) return toast('Say what to fix.'); reviewAck(t,a,'Returned',rv.note.trim()); rv.note=''; }},'Return'),
           a.status!=='Accepted'?h('button',{class:'btn sm ok',onclick:()=>reviewAck(t,a,'Accepted',rv.note.trim())},'Accept'):null):null); }))); }
-function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak_'+t.id+u; const ed=S.edit[k]||(S.edit[k]={note:a.note||'',link:a.link||'',ok:!!a.confirmed});
+function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak_'+t.id+u; const ed=S.edit[k]||(S.edit[k]={note:a.note||'',link:a.link||'',ok:!!a.confirmed,risk:a.risk||''}); const r77=is2977(t), low77=r77&&ed.risk==='Low';
   const base={...a,id:t.id+'__'+u,sq:u,div:t.div,up:true,t:'ack',k:t.id,tid:t.id};
   // Only a submission with a document (a file or a link) waits for review by Group (the division chief, Exec or command staff).
   // Anything else, and any tasker to a Group job, is complete the moment it is submitted.
   const hasDoc=()=>filesOf(a).length>0||!!ed.link.trim();
   // training taskers (plans, CONOPs, 2977s, AARs) are documents: they can't be submitted empty and always go to review
-  const needDoc=!!t.auto&&!t.confirm&&t.sq!==GROUP;
+  const needDoc=r77?!!ed.risk&&ed.risk!=='Low':!!t.auto&&!t.confirm&&t.sq!==GROUP;
   const autoAcc=()=>!needDoc&&!hasDoc();
   const save=async(status,extra={})=>{ if(status==='Done'&&needDoc&&!hasDoc()) return toast('Attach the document first (upload the file or paste its link).'); const auto=autoAcc(); if(auto&&status==='Done'){ status='Accepted'; extra={...extra,reviewer:'',reviewNote:'',reviewedAt:new Date().toISOString()}; }
     // each submission is stamped so Group's PP files can show only the latest version (files uploaded since the previous submission)
     const sub=status==='Done'||(status==='Accepted'&&auto)?{prevSub:a.lastSub||'',lastSub:new Date().toISOString()}:{};
-    await putRec('acks',{...base,files:filesOf(a),file:null,...extra,...sub,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
+    await putRec('acks',{...base,files:filesOf(a),file:null,...(r77?{risk:ed.risk||''}:{}),...extra,...sub,status,note:ed.note.trim(),link:ed.link.trim(),who:myName(),when:new Date().toISOString()}); toast(status==='Accepted'&&auto?'Submitted and marked complete':status==='Done'?'Tasker submitted':'Saved'); if(auto&&status==='Accepted') closeDialog(); };
   const addFiles=async list=>{ const out=filesOf(a); for(const f of list){ const up=await uploadFile(f,{sq:u,div:t.div,c:'item',up:true}); if(up) out.push(up); } await save(st||'Working',{files:out}); };
   const auto=t.sq===GROUP, noReview=autoAcc(); const reviewer=t.internal?'your division chief':auto?'the person who sent it':'Group (the division chief or Exec)';
   const locked=st==='Accepted';
@@ -810,13 +818,16 @@ function ackRow(t,u){ const a=ackOf(t,u)||{}; const st=a.status||''; const k='ak
         h('label',{class:'f'},'Link (optional)',h('input',{type:'url',placeholder:'https://',value:ed.link,oninput:e=>ed.link=e.target.value,onchange:()=>render()})),
         h('label',{class:'f'},'Upload files to this tasker’s folder',h('input',{type:'file',multiple:true,onchange:e=>{ const l=[...e.target.files]; if(l.length) addFiles(l); }}))),
       filesOf(a).length?h('div',{class:'row'},h('span',{class:'small muted'},'In the folder:'),filesOf(a).map(f=>h('span',{class:'row',style:'gap:2px'},fileChip(f),st!=='Done'?h('button',{class:'btn sm danger','aria-label':'Remove '+f.name,onclick:async()=>{ await deleteFile(f); await save(st,{files:filesOf(a).filter(x=>x.id!==f.id)}); }},'×'):null))):null,
+      r77?h('label',{class:'f'},'Highest initial risk of any event this weekend',h('select',{onchange:e=>{ ed.risk=e.target.value; render(); }},['','Low','Medium','High','Very High'].map(v=>h('option',{value:v,selected:ed.risk===v},v||'Pick one…')))):null,
+      r77&&ed.risk&&!low77?h('div',{class:'banner info small',style:'margin:0'},h('b',null,`${ed.risk} risk needs ${riskRow(ed.risk)[1]} approval. `),'Upload the signed DD 2977 for each event at Medium or above, then submit. It goes to Group A3 and into PP’s files.'):null,
+      low77?h('label',{class:'ck',style:'background:var(--sun-soft);padding:10px 12px;border-radius:10px'},h('input',{type:'checkbox',checked:ed.ok,onchange:e=>{ ed.ok=e.target.checked; }}),h('span',null,h('b',null,'I confirm: '),'we built a DD 2977 for every event and routed it to our PP Sq/CC for approval. (Low risk doesn’t go to Group; no upload needed.)')):null,
       t.confirm?h('label',{class:'ck',style:'background:var(--sun-soft);padding:10px 12px;border-radius:10px'},h('input',{type:'checkbox',checked:ed.ok,onchange:e=>{ ed.ok=e.target.checked; }}),h('span',null,h('b',null,'I confirm: '),t.confirm)):null,
       auto||t.confirm?null:h('div',{class:'small muted'},'✍️ Needs signatures? Download it, sign it in Adobe, upload the signed copy here, then Submit for review.'),
       a.emptyClose?h('div',{class:'banner warn small',style:'margin:0'},h('b',null,'Reopened: '),'this was submitted with nothing attached. Upload the document and submit it again.'):null,
       st!=='Done'?h('div',{class:'small muted'},needDoc&&!hasDoc()?'This tasker needs the document itself. Upload the file (or paste a link to it), then submit it for review.':noReview?'No document attached, so this is marked complete when you submit.':`📎 A document is attached, so this goes to ${reviewer} for review.`):null,
       h('div',{class:'row'},h('span',{class:'spacer'}),st==='Done'?h('span',{class:'small muted'},`Submitted. Waiting on review by ${reviewer}.`):null,
         h('button',{class:'btn sm',onclick:()=>save(st==='Done'?'Working':st||'Working')},st==='Done'?'Withdraw to edit':'Save'),
-        st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>{ if(t.confirm&&!ed.ok) return toast('Tick the box to confirm first.'); save('Done',t.confirm?{confirmed:true}:{}); }},noReview?'Submit and mark complete':'Submit for review'):null))); }
+        st!=='Done'?h('button',{class:'btn sm ok',onclick:()=>{ if(r77&&!ed.risk) return toast('Pick the weekend’s highest risk level first.'); if((t.confirm||low77)&&!ed.ok) return toast('Tick the box to confirm first.'); save('Done',t.confirm||low77?{confirmed:true}:{confirmed:false}); }},noReview?'Submit and mark complete':'Submit for review'):null))); }
 function myPostFor(u,div){ const m=ME(); return m.posts.find(p=>p.startsWith(u+':')&&(CMD_CODES.includes(p.split(':')[1])||p.split(':')[1]===div))||m.posts.find(p=>p.startsWith(GROUP+':'))||m.posts[0]||''; }
 function taskerForm(old,preset){
   const st=S.edit.tk&&S.edit.tk._for===(old&&old.id)?S.edit.tk:(S.edit.tk=old?{...old,_for:old.id}:{_for:undefined,title:'',details:'',due:'',sq:writeUnits()[0]||'',div:'',link:'',...(preset||{})});
@@ -2020,7 +2031,8 @@ function dd2977Panel(d,W){ const rows=dd2977Rows(d), lv=RISK.map(r=>r[0]); const
       ...HZ_COMMON.map(([l,r])=>h('button',{class:'btn sm',onclick:()=>{ const blank=rows.findIndex(x=>!x.hazard&&!x.control); if(blank>=0&&!rows[blank].sub) rows[blank]={...r}; else rows.push({...r}); bsave(); render(); }},'+ '+l))),
     h('div',{class:'fgrid',style:'margin-top:8px'},bf(d,'sup','11. Supervision plan and recommended course of action (blank = standard wording)',{type:'textarea',live:true}),bf(d,'prepEmail','3e. Your work email',{live:true}),bf(d,'prepPhone','3f. Telephone',{live:true})),
     h('div',{class:'row',style:'margin-top:8px'},downloadRow('Download DD 2977',()=>buildDD2977(d),fn,'DD 2977',()=>`${d.unit} DD 2977`),
-      canSub?h('button',{class:'btn pri',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildDD2977(d); await submitPdfToTasker(tid,d.unit,new Blob([await doc.save()],{type:'application/pdf'}),fn()); }catch(e){ console.error(e); toast('Couldn’t submit it: '+e.message); } b.disabled=false; }},`Submit to the STW #${W.n} DD 2977 tasker`):null)); }
+      (d.risk||'Low')==='Low'?h('span',{class:'small muted'},`Low risk: route it to your PP Sq/CC. On the STW${W?' #'+W.n:''} DD 2977 tasker, pick Low and tick the box; no upload to Group.`):
+      canSub?h('button',{class:'btn pri',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildDD2977(d); await submitPdfToTasker(tid,d.unit,new Blob([await doc.save()],{type:'application/pdf'}),fn(),{risk:d.risk}); }catch(e){ console.error(e); toast('Couldn’t submit it: '+e.message); } b.disabled=false; }},`Submit to the STW #${W.n} DD 2977 tasker`):null)); }
 async function buildTrssConop(d){ const doc=await PDFLib.PDFDocument.load(await fetchBytes('trss_conop.pdf')); const form=doc.getForm(); const F=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
   const ph=i=>[d.ph[i].t,d.ph[i].a].filter(Boolean).join(': ');
   const v={event:`${d.event||''} / ${d.unit}`,date:d.date?fmtShort(d.date)+(d.time?' '+d.time:''):'',area:d.area,cadets:String(d.cadets||''),purpose:d.purpose,intent:d.intent,endstate:d.endstate,equipment:d.equip,instructors:d.instructors,outside_support:d.outside,
@@ -2397,7 +2409,7 @@ function latestFiles(t,a){ const fl=filesOf(a); if(fl.length<2||/_2977$/.test(t.
 function ppSubs(t){ const out=[]; for(const u of SQS()){ const a=ackOf({id:t.id},u); if(!a||!a.status||a.status==='Working') continue;
     const fl=latestFiles(t,a), base=`${u} – ${ppShort(t)}`; fl.forEach((f,i)=>out.push({u,a,f,name:base+(fl.length>1?` (${i+1})`:'')}));
     if(a.link) out.push({u,a,link:a.link,name:base+(fl.length?' (link)':'')});
-    if(!fl.length&&!a.link) out.push({u,a,none:true,name:base}); }
+    if(!fl.length&&!a.link&&!is2977(t)) out.push({u,a,none:true,name:base}); }
   return out; }
 function ppFileRow(x){ const ext=x.f?(String(x.f.name).match(/\.[A-Za-z0-9]{1,5}$/)||[''])[0]:'';
   return h('li',null,h('span',{class:'docicon'},x.f?'📄':x.link?'🔗':'✔'),h('div',{class:'grow'},h('b',null,x.name+(x.f?ext:'')),
@@ -2904,7 +2916,7 @@ function trainingTaskers(){ const out=[{key:'stp',title:'Spring 2027 Semester Tr
     out.push({key:`stw${n}_req`,title:`STW #${n} (${r}): 34 TRSS Request CONOP`,due:w.req,details:'Joint tasker: the squadron A3 and A4/6 own it together, and either can submit. Due 30 days before the weekend. Build it in your A3 lane › Silver Weekend CONOP (Download 34 TRSS Request CONOP), email it to the 34 TRSS org box (USAFACW.34TRSS.ORGBOX@us.af.mil) with Group A4/6 and Group A3 copied at their school (@afacademy.af.edu) emails, and upload it here. Copy 34 TRSS email fills in the addresses. Group A3 and Group A4/6 both track this.'},
       {key:`stw${n}_coord`,title:`STW #${n} (${r}): coordination email to 34 TRSS`,due:w.coord,details:'Due 10 days before the weekend. Follow up with 34 TRSS to confirm the equipment, areas and instructors you requested, with Group A4/6 and Group A3 copied at their school (@afacademy.af.edu) emails. Tick the box to confirm you sent it, then Submit.',confirm:'we sent the coordination email to 34 TRSS with Group A4/6 and Group A3 copied.'},
       {key:`stw${n}_exec`,title:`STW #${n} (${r}): Executive CONOP to CG2/A3`,due:w.exec,details:'Due 7 days before the weekend. One page (Attachment 3 format): intent, approach, sequence of activities, resources and coordination. Build it in your A3 lane › Silver Weekend CONOP and upload it here.'},
-      {key:`stw${n}_2977`,title:`STW #${n} (${r}): DD Form 2977 risk assessment`,due:addDays(w.start,-7),details:'A DD 2977 for every event that weekend, routed by risk level (Low: PP Sq/CC, 3 duty days; Medium: PP Gp/CC, 5 duty days; High or Very High: Commandant, 7 duty days). Upload the signed 2977s here.'},
+      {key:`stw${n}_2977`,title:`STW #${n} (${r}): DD Form 2977 risk assessment`,due:addDays(w.start,-7),details:'Build a DD 2977 for every event that weekend (A3 › Silver Weekend CONOP › DD Form 2977 risk worksheet) and route it by risk level: Low: PP Sq/CC, 3 duty days; Medium: PP Gp/CC, 5 duty days; High or Very High: Commandant, 7 duty days. Here, pick the weekend’s highest risk. Low: tick the box that it went to your PP Sq/CC, no upload. Medium or higher: upload the signed 2977s for Group approval.'},
       {key:`stw${n}_aar`,title:`STW #${n} (${r}): after-action report`,due:addDays(w.end,7),details:'Due a week after the weekend. Build it in your A3 lane › AAR (what you trained, which priorities, sustains and improves) and upload it here.'}); });
   return out; }
 let trainPosting=false;
@@ -2915,7 +2927,7 @@ async function ensureTrainingTaskers(){ if(S.viewAs) return; if(trainPosting||en
     // the Group A3 Training Officer is POC for every training tasker, including ones posted before she was named
     // ...and refresh the instructions on 34 TRSS taskers still worded the old way (Cc changed to school emails, Dec 2026)
     const defs=new Map(trainingTaskers().map(x=>['auto_'+x.key,x]));
-    for(const t of taskers().filter(t=>t.auto&&t.batch==='training')){ const d=defs.get(t.id); const fix=d&&/Group A4\/6 copied/.test((t.details||'')+(t.confirm||''));
+    for(const t of taskers().filter(t=>t.auto&&t.batch==='training')){ const d=defs.get(t.id); const fix=d&&/Group A4\/6 copied|Upload the signed 2977s here\./.test((t.details||'')+(t.confirm||''));
       if(t.pocName===poc.name&&t.pocPost===poc.post&&!fix) continue;
       try{ await putRec('items',{...t,pocName:poc.name,pocPost:poc.post,...(fix?{details:d.details,confirm:d.confirm||''}:{})}); }catch(e){ console.warn('poc',t.id,e); } }
     for(const x of trainingTaskers()){ const id='auto_'+x.key; if(S.items.has(id)) continue; try{ if((await FB.fs.doc('items/'+id).get()).exists) continue; }catch(e){ continue; }
