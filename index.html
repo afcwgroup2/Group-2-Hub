@@ -1972,11 +1972,55 @@ function builderSWE(){ const u=myUnit()&&myUnit()!==GROUP?myUnit():'CS11'; const
     h('div',{class:'panel'},h('h3',null,'Risk and weather'),h('div',{class:'fgrid'},bf(d,'risk','Initial risk (DD Form 2977)',{type:'select',options:RISK.map(r=>r[0])}),bf(d,'resid','Residual risk',{type:'select',options:RISK.map(r=>r[0])}),bf(d,'windchill','Forecast wind chill (°F, optional)',{type:'number',live:true})),
       h('div',{class:'banner info small',style:'margin:8px 0 0'},h('b',null,'Approval: '),`${R[1]}, DD 2977 routed ≥ ${R[2]} duty days prior. `,h('b',null,'PP oversight: '),RR[3],'.'),
       d.windchill!==''&&d.windchill!=null?h('div',{class:'banner '+(+d.windchill<=15?'bad':+d.windchill<=30?'warn':'ok')+' small',style:'margin:8px 0 0'},+d.windchill<=0?'Wind chill ≤ 0 °F: cancel the activity.':+d.windchill<=15?'Wind chill ≤ 15 °F: modify the activity (1 hour outside, 20 minutes re-warm).':+d.windchill<=25?'Wind chill ≤ 25 °F: provide/wear additional protective clothing.':+d.windchill<=30?'Wind chill ≤ 30 °F: be aware of potential cold injury.':'No cold-weather restriction. Still stop for lightning within 5 NM, heavy precipitation or sustained wind over 25 kt.'):null),
+    dd2977Panel(d,W),
     h('div',{class:'row'},downloadRow('Download Executive CONOP',()=>buildExecConop(d),()=>`${d.unit} Executive CONOP - ${d.event||'Silver Weekend'}.pdf`,'Executive CONOP',()=>`${d.unit} Executive CONOP`),
       h('button',{class:'btn',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildTrssConop(d); const blob=new Blob([await doc.save()],{type:'application/pdf'}), fn=`${d.unit} 34 TRSS Request CONOP - ${d.event||'event'}.pdf`; saveBlob(blob,fn); toast('34 TRSS Request CONOP downloaded'); S.lastPdf={blob,fn,kind:'Request CONOP',title:`${d.unit} Request CONOP`}; render(); openDialog(()=>taskerPicker(S.lastPdf)); }catch(e){ console.error(e); toast('Couldn’t build it: '+e.message); } b.disabled=false; }},'Download 34 TRSS Request CONOP'),
       W&&S.items.has(`auto_stw${W.n}_req`)&&myAckUnits(S.items.get(`auto_stw${W.n}_req`)).includes(d.unit)?h('button',{class:'btn pri',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildTrssConop(d); const blob=new Blob([await doc.save()],{type:'application/pdf'}), fn=`${d.unit} 34 TRSS Request CONOP - ${d.event||'event'}.pdf`; await submitPdfToTasker(`auto_stw${W.n}_req`,d.unit,blob,fn,{plan:JSON.parse(JSON.stringify(d))}); }catch(e){ console.error(e); toast('Couldn’t submit it: '+e.message); } b.disabled=false; }},`Submit Request CONOP to the STW #${W.n} tasker`):null,
       h('button',{class:'btn',onclick:async()=>{ try{ await navigator.clipboard.writeText(email); toast('Email copied. Attach the 34 TRSS CONOP and send.'); }catch(e){ S.edit.swemail=!S.edit.swemail; render(); } }},'Copy 34 TRSS email')),
     S.edit.swemail?h('textarea',{rows:12,readonly:true,onfocus:e=>e.target.select()},email):null); }
+/* ---- DD Form 2977 (Deliberate Risk Assessment Worksheet, NOV 2024) ----
+   The official form is an Adobe XFA form: its fields live in an XML data packet, not ordinary PDF fields. dd2977_blank.pdf
+   is the official form with the data packet emptied (no one's details) and the copy protection removed; the site writes a
+   fresh data packet from the Silver Weekend CONOP. The result opens and edits in Adobe Acrobat/Reader (browsers show a
+   "Please wait" page for this kind of form, same as the official one). */
+const RISK2977={Low:['Low',0,'Low'],Medium:['Medium',1,'Med'],High:['High',2,'High'],'Very High':['Extremely High',3,'EHigh']};
+const xmlEsc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function dd2977Rows(d){ if(!Array.isArray(d.hz)||!d.hz.length) d.hz=(d.ph||[]).map((p,i)=>({sub:['Preparation / movement','Training execution','Debrief / recovery'][i]||'',hazard:'',ir:d.risk||'Low',control:'',how:'',who:'',rr:d.resid||'Low'})); return d.hz; }
+function dd2977Xml(d){ const R=riskRow(d.risk), W=STW_LIST().find(w=>d.date&&w.start<=d.date&&d.date<=(w.end||w.start));
+  const num=(String(d.unit).match(/\d+/)||[''])[0], ov=RISK2977[d.resid]||RISK2977.Low, t=(tag,v)=>`<${tag}>${xmlEsc(v)}</${tag}>`;
+  const when=[d.date?fmtShort(d.date):'',d.time].filter(Boolean).join(' '), sup=d.sup||`Cadet POC ${d.cpoc||'[name]'} supervises on site${d.pp?' with '+d.pp+' (PP)':''}. Stop training for lightning within 5 NM, heavy precipitation, sustained winds over 25 kt, or wind chill limits. Recommend approval.`;
+  const rows=dd2977Rows(d).map(r=>{ const a=RISK2977[r.ir]||RISK2977.Low, b=RISK2977[r.rr]||RISK2977.Low;
+    return `<Row1>${t('Subtask-Substep',r.sub)}${t('Hazard',r.hazard)}${t('InitialRiskLevel',a[0])}${t('Control',r.control)}<Table2><Row1>${t('TextField1',r.how)}</Row1><Row2>${t('TextField2',r.who)}</Row2></Table2>${t('RRL',b[1])}</Row1>`; }).join('');
+  return `<xfa:datasets xmlns:xfa="http://www.xfa.org/schema/xfa-data/1.0/"><xfa:data><form1><Page1>`+
+    t('One',[d.event||'Training event',when,d.area||d.site].filter(Boolean).join(' · '))+t('Two',new Date().toISOString().slice(0,10))+
+    t('A',d.prepName||myName())+t('B',d.prepRank||'Cadet')+t('C',d.prepTitle||`${d.unit} A3`)+t('D',`Cadet Squadron ${num}, USAFA`)+t('E',d.prepEmail||'')+t('F',d.prepPhone||'')+t('G','')+t('H',W?`Silver Training Weekend #${W.n} CONOP`:'Silver Weekend CONOP')+
+    `<Part4thru9>${rows}</Part4thru9>`+
+    `<Ten>${['EHigh','High','Med','Low'].map(k=>t(k,ov[2]===k?1:0)).join('')}</Ten>`+t('Eleven',sup)+
+    `<Twelve>${t('Approve',0)}${t('Disapprove',0)}${t('A','')}${t('B','')}${t('C',R[1])}<E/></Twelve>`+
+    `</Page1></form1></xfa:data></xfa:datasets>`; }
+async function buildDD2977(d){ const doc=await PDFLib.PDFDocument.load(await fetchBytes('dd2977_blank.pdf'),{ignoreEncryption:true}); const {PDFName,PDFArray,PDFDict}=PDFLib;
+  const xfa=doc.catalog.lookup(PDFName.of('AcroForm'),PDFDict).lookup(PDFName.of('XFA'),PDFArray);
+  for(let i=0;i<xfa.size()-1;i+=2){ const k=xfa.lookup(i); const name=k&&k.decodeText?k.decodeText():String(k);
+    if(name==='datasets'){ xfa.set(i+1,doc.context.register(doc.context.stream(new TextEncoder().encode(dd2977Xml(d))))); return doc; } }
+  throw new Error('This DD 2977 has no data section'); }
+// starter rows drawn from 2977s squadrons have turned in; edit them to fit the event
+const HZ_COMMON=[
+  ['Lightning / inclement weather',{sub:'Outdoor operations',hazard:'Lightning / inclement weather',ir:'Medium',control:'When lightning within 5 NM is announced, all members move to the nearest shelter. Stop for heavy precipitation or sustained winds over 25 kt.',how:'Brief the inclement weather plan before training',who:'A3',rr:'Low'}],
+  ['Cold, hydration, fatigue',{sub:'Military training',hazard:'Cold temperatures, dehydration and fatigue',ir:'Low',control:'Each cadet brings a water source and wears issued cold-weather gear. Follow wind chill limits and re-warm breaks.',how:'Brief at formation; leaders check gear',who:'Flight leadership',rr:'Low'}],
+  ['Uneven terrain / movement',{sub:'Movement on foot',hazard:'Trips and falls on uneven or icy ground',ir:'Low',control:'Stay on marked routes, keep spacing, headlamps after dark.',how:'Route briefed and walked by leads',who:'Element leads',rr:'Low'}],
+  ['Tourniquet / TCCC',{sub:'Tourniquet application',hazard:'Leaving tourniquets on too long',ir:'Medium',control:'Instructor directs when to apply and relieve pressure; time limits briefed before practice.',how:'Instructor or A3 directs each application',who:'A3 / instructor',rr:'Low'}]];
+function dd2977Panel(d,W){ const rows=dd2977Rows(d), lv=RISK.map(r=>r[0]); const tid=W&&`auto_stw${W.n}_2977`, canSub=tid&&S.items.has(tid)&&myAckUnits(S.items.get(tid)).includes(d.unit);
+  const fn=()=>`${d.unit} DD 2977 - ${d.event||'event'}.pdf`.replace(/[\\/:*?"<>|]/g,'-');
+  return h('div',{class:'panel'},h('h3',null,'DD Form 2977 risk worksheet'),
+    h('div',{class:'small muted',style:'margin-bottom:6px'},'One row per subtask. These fill blocks 4–9; the event, dates, risk levels and approval authority come from this CONOP. Sign it in Adobe Acrobat or Reader (a browser shows “Please wait” for this form).'),
+    h('div',{class:'stack',style:'gap:8px'},rows.map((r,i)=>h('div',{class:'box sub'},h('div',{class:'row'},h('b',{class:'small',style:'flex:1'},`Row ${i+1}`),rows.length>1?h('button',{class:'btn sm',onclick:()=>{ rows.splice(i,1); bsave(); render(); }},'Remove'):null),
+      h('div',{class:'fgrid'},bf(r,'sub','4. Subtask / substep',{live:true}),bf(r,'hazard','5. Hazard',{live:true}),bf(r,'ir','6. Initial risk',{type:'select',options:lv}),
+        bf(r,'control','7. Control',{live:true}),bf(r,'how','8. How to implement',{live:true}),bf(r,'who','8. Who implements',{live:true}),bf(r,'rr','9. Residual risk',{type:'select',options:lv}))))),
+    h('div',{class:'row',style:'margin-top:8px;flex-wrap:wrap;gap:6px'},h('button',{class:'btn sm',onclick:()=>{ rows.push({sub:'',hazard:'',ir:d.risk||'Low',control:'',how:'',who:'',rr:d.resid||'Low'}); bsave(); render(); }},'+ Blank row'),h('span',{class:'small muted'},'Common:'),
+      ...HZ_COMMON.map(([l,r])=>h('button',{class:'btn sm',onclick:()=>{ const blank=rows.findIndex(x=>!x.hazard&&!x.control); if(blank>=0&&!rows[blank].sub) rows[blank]={...r}; else rows.push({...r}); bsave(); render(); }},'+ '+l))),
+    h('div',{class:'fgrid',style:'margin-top:8px'},bf(d,'sup','11. Supervision plan and recommended course of action (blank = standard wording)',{type:'textarea',live:true}),bf(d,'prepEmail','3e. Your work email',{live:true}),bf(d,'prepPhone','3f. Telephone',{live:true})),
+    h('div',{class:'row',style:'margin-top:8px'},downloadRow('Download DD 2977',()=>buildDD2977(d),fn,'DD 2977',()=>`${d.unit} DD 2977`),
+      canSub?h('button',{class:'btn pri',onclick:async ev=>{ const b=ev.currentTarget; b.disabled=true; try{ const doc=await buildDD2977(d); await submitPdfToTasker(tid,d.unit,new Blob([await doc.save()],{type:'application/pdf'}),fn()); }catch(e){ console.error(e); toast('Couldn’t submit it: '+e.message); } b.disabled=false; }},`Submit to the STW #${W.n} DD 2977 tasker`):null)); }
 async function buildTrssConop(d){ const doc=await PDFLib.PDFDocument.load(await fetchBytes('trss_conop.pdf')); const form=doc.getForm(); const F=await doc.embedFont(PDFLib.StandardFonts.Helvetica);
   const ph=i=>[d.ph[i].t,d.ph[i].a].filter(Boolean).join(': ');
   const v={event:`${d.event||''} / ${d.unit}`,date:d.date?fmtShort(d.date)+(d.time?' '+d.time:''):'',area:d.area,cadets:String(d.cadets||''),purpose:d.purpose,intent:d.intent,endstate:d.endstate,equipment:d.equip,instructors:d.instructors,outside_support:d.outside,
